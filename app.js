@@ -472,7 +472,7 @@ function vOrtu() {
   <p>Nama anak: <input data-chg="nama" value="${esc(S.name)}" maxlength="20"></p>
   <button class="g" data-act="cadangan">💾 Unduh cadangan data</button>
   <label class="g" style="display:inline-block"><input type="file" accept=".json" data-chg="pulihkan" style="max-width:220px"> <small>Pulihkan cadangan</small></label></div>
-  <p class="mut"><small>Teks Al-Qur'an: Tanzil Project (tanzil.net), melalui AlQuran Cloud, tidak diubah. Warna tajwid: data quran-tajweed oleh Collin Fair (CC BY 4.0). Audio: everyayah.com. Semua data latihan tersimpan di perangkat ini saja. Teks bisa dibuka tanpa internet, audio butuh internet.</small></p>`;
+  <p class="mut"><small>Teks Al-Qur'an: Tanzil Project (tanzil.net), melalui AlQuran Cloud, tidak diubah. Warna tajwid: data quran-tajweed oleh Collin Fair (CC BY 4.0). Audio: everyayah.com. Data latihan tersimpan di perangkat ini, dan ikut tersinkron bila sudah dihubungkan dengan kode keluarga. Teks bisa dibuka tanpa internet, audio butuh internet.</small></p>`;
 }
 function vSinkron() {
   if (S.sync?.kid) {

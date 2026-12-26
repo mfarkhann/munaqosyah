@@ -1,5 +1,5 @@
-import { NAMA, AYAT, TAJ } from "./data.js?v=20261226a";
-import { JADWAL, MATERI } from "./jadwal.js?v=20261226a";
+import { NAMA, AYAT, TAJ } from "./data.js?v=20261226b";
+import { JADWAL, MATERI } from "./jadwal.js?v=20261226b";
 
 // ---------- dasar ----------
 const $ = document.getElementById("app");
@@ -173,7 +173,7 @@ function pemutarBar(list) {
   ${P.on ? `<button class="ba" data-act="stop">⏹ Berhenti</button>` : `<button data-act="playList">▶️ Putar</button>`}
   <select data-chg="rep"><option value="1"${(S.rep || 1) == 1 ? " selected" : ""}>Ulang 1x</option><option value="3"${S.rep == 3 ? " selected" : ""}>Ulang 3x</option><option value="5"${S.rep == 5 ? " selected" : ""}>Ulang 5x</option></select>
   <select data-chg="speed"><option value="1"${(S.speed || 1) == 1 ? " selected" : ""}>Normal</option><option value="0.8"${S.speed == 0.8 ? " selected" : ""}>Pelan</option></select>
-  ${P.on ? `<small class="mut">Ayat ${P.q[P.i]?.[1] ?? ""} ${P.rep > 1 ? `(${P.k + 1}/${P.rep})` : ""}</small>` : ""}</div>`;
+  ${P.on ? `<small class="mut">${P.q[P.i]?.[0] === 1 ? "Basmalah" : `Ayat ${P.q[P.i]?.[1] ?? ""}`} ${P.rep > 1 ? `(${P.k + 1}/${P.rep})` : ""}</small>` : ""}</div>`;
 }
 
 // Dengar dan murojaah: daftar surat dari V.list
@@ -229,7 +229,10 @@ function buatSoal(jenis, ss) {
     return { jenis, tanya: "Lengkapi akhir ayat ini", ar: w.slice(0, -1).join(" ") + " …", ref: `${nm(s)} ayat ${a}`, opsi, ok: opsi.indexOf(benar), arOpsi: true, play: [s, a] };
   }
   if (jenis === "surat") {
-    const [s, a] = pick(pool.filter(([, a]) => a > 1));
+    const unik = t => SURAT.reduce((n, x) => n + AYAT[x].filter(y => y === t).length, 0) === 1;
+    let c = pool.filter(([x, a]) => a > 1 && words(AYAT[x][a - 1]).length >= 3 && unik(AYAT[x][a - 1]));
+    if (!c.length) c = pool;
+    const [s, a] = pick(c);
     const near = SURAT.filter(x => x !== s).sort((x, y) => Math.abs(x - s) - Math.abs(y - s)).slice(0, 6);
     const opsi = shuffle([s, ...shuffle(near).slice(0, 3)]);
     return { jenis, tanya: "Ayat ini dari surat apa?", ar: AYAT[s][a - 1], opsi: opsi.map(nm), ok: opsi.indexOf(s), play: [s, a] };
@@ -280,7 +283,7 @@ function vKuis() {
   <div class="bar"><i style="width:${Q.i / Q.soal.length * 100}%"></i></div>
   <div class="card"><p><b>${esc(q.tanya)}</b></p>${q.ar ? `<div class="ar">${esc(q.ar)}</div>` : ""}${q.arHtml ? `<div class="ar">${q.arHtml}</div>` : ""}${q.ref && (j !== null || q.jenis === "tajwid") ? `<p class="mut"><small>${esc(q.ref)}</small></p>` : ""}</div>
   ${ops}
-  ${j !== null ? `<div class="row">${q.play ? `<button class="g" data-act="play1" data-s="${q.play[0]}" data-a="${q.play[1]}">🔊 Dengar</button>` : ""}<button data-act="lanjut">Lanjut →</button></div>` : ""}`;
+  ${j !== null ? `<p class="${j === q.ok ? "ok-t" : "bad-t"}"><b>${j === q.ok ? "✅ Benar!" : "❌ Belum tepat. Jawaban yang benar diberi warna hijau."}</b></p><div class="row">${q.play ? `<button class="g" data-act="play1" data-s="${q.play[0]}" data-a="${q.play[1]}">🔊 Dengar</button>` : ""}<button data-act="lanjut">Lanjut →</button></div>` : ""}`;
 }
 
 // ---------- tajwid ----------
@@ -440,7 +443,7 @@ const A = {
   home() { go("home"); },
   hDengar() { go("surat", { list: listHariIni(), mode: "dengar", i: 0 }); tandaiLangkah("dengar"); },
   hMurojaah() { go("surat", { list: listHariIni(), mode: "murojaah", i: 0, buka: {} }); },
-  hKuis() { mulaiKuis("Kuis sambung ayat", ["sambung", "lengkapi", "surat", "sambung", "urutan"], listHariIni()); },
+  hKuis() { mulaiKuis("Kuis sambung ayat", ["sambung", "lengkapi", "sambung", "lengkapi", "urutan"], listHariIni()); },
   hTajwid() { const j = jadwalHari(); go("tajwid", { t: j?.t || "campur", ss: listHariIni(), i: 0, aturan: MATERI[j?.t || "campur"].r }); tandaiLangkah("tajwid"); },
   hRekam() { go("rekam", { ss: listHariIni() }); },
   goSim() { SIM = null; go("sim"); },

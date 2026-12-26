@@ -48,3 +48,7 @@ table{border-collapse:collapse;width:100%;font-size:.9rem}td,th{padding:5px 4px;
 @media (prefers-color-scheme:dark){:root{--bg:#121816;--card:#1b2320;--ink:#e8efe9;--mut:#9fb0a8;--pri:#47b38a;--pri2:#1f3a30;--line:#2e3a35}
  .nav,input,select,textarea,.opt,button.w{background:#1b2320;color:var(--ink)}.tile{background:#24302b;color:var(--ink)}
  .st-l{background:#1f4a35}.st-t{background:#4d4018}.st-b{background:#5a2620}.ayah.now{background:#2c2a1a}.opt.right{background:#1f4a35}.opt.wrong{background:#5a2620}.bar{background:#2e3a35}}
+
+button.ok .mut{color:#e8f6ee!important}
+.opt:disabled{opacity:1}
+.tj-lam_shamsiyyah{color:#00838f}

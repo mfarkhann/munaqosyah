@@ -10,6 +10,11 @@ self.addEventListener("fetch", e => {
   const sama = u.origin === location.origin && u.pathname.startsWith(new URL("./", location).pathname);
   const font = u.host === "fonts.googleapis.com" || u.host === "fonts.gstatic.com";
   if (!sama && !font) return;
+  // Halaman utama: ambil dari internet dulu supaya versi baru langsung tampil, pakai salinan bila offline.
+  if (r.mode === "navigate") {
+    e.respondWith(caches.open(V).then(c => fetch(r).then(res => { if (res.ok) c.put("index.html", res.clone()); return res; }).catch(() => c.match("index.html"))));
+    return;
+  }
   e.respondWith(caches.open(V).then(async c => {
     const hit = await c.match(r, { ignoreSearch: false });
     const net = fetch(r).then(res => { if (res && (res.ok || res.type === "opaque")) c.put(r, res.clone()); return res; }).catch(() => hit || (r.mode === "navigate" ? c.match("index.html") : undefined));

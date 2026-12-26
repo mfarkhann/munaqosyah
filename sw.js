@@ -1,7 +1,7 @@
 // Service worker khusus folder munaqosyah: menyimpan tampilan dan teks supaya bisa dibuka tanpa internet.
-// Audio qari tidak disimpan di sini, jadi tetap butuh internet.
-const V = "mq-20261226f";
-const SHELL = ["./", "index.html", "style.css?v=20261226f", "app.js?v=20261226f", "data.js?v=20261226f", "jadwal.js?v=20261226f", "sync.js?v=20261226f", "firebase-config.js?v=20261226f", "manifest.webmanifest", "icon.svg"];
+// Suara qari yang diunduh disimpan aplikasi di cache "suara-juz30", yang tidak dihapus saat ada versi baru.
+const V = "mq-20261226g";
+const SHELL = ["./", "index.html", "style.css?v=20261226g", "app.js?v=20261226g", "data.js?v=20261226g", "jadwal.js?v=20261226g", "sync.js?v=20261226g", "firebase-config.js?v=20261226g", "manifest.webmanifest", "icon.svg", "icon-192.png", "icon-512.png", "apple-touch-icon.png"];
 self.addEventListener("install", e => { e.waitUntil(caches.open(V).then(c => c.addAll(SHELL)).then(() => self.skipWaiting())); });
 self.addEventListener("activate", e => { e.waitUntil(caches.keys().then(ks => Promise.all(ks.filter(k => k.startsWith("mq-") && k !== V).map(k => caches.delete(k)))).then(() => self.clients.claim())); });
 self.addEventListener("fetch", e => {

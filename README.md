@@ -8,3 +8,9 @@ Web latihan murojaah juz 30 dan tajwid untuk persiapan munaqosyah tahfidz, berba
 - Data latihan dan rekaman tersimpan di perangkat (localStorage dan IndexedDB). Bila dihubungkan dengan kode keluarga di menu Orang tua, data disinkron ke Firebase proyek yang sama dengan aplikasi matematika (`families/{hash kode}/quran` dan `/rekaman`). Aturan Firestore lengkapnya ada di `firestore.rules`.
 
 Sumber: teks Al-Qur'an dari Tanzil Project (tanzil.net) melalui AlQuran Cloud, tidak diubah; penanda tajwid dari [quran-tajweed](https://github.com/cpfair/quran-tajweed) oleh Collin Fair (CC BY 4.0), hanya untuk ayat yang posisinya cocok dengan teks; audio dari everyayah.com.
+
+
+## Tanpa internet
+
+- Tampilan, teks dan warna tajwid disimpan service worker (`sw.js`), jadi web bisa dibuka tanpa internet setelah dibuka sekali.
+- Suara qari bisa diunduh semua dari Pengaturan (565 berkas, sekitar 60 MB per qari). Berkas disimpan di cache `suara-juz30` dan diputar dari HP. Sumber unduhan: everyayah.com, atau cdn.islamic.network bila everyayah tidak bisa diunduh langsung dari peramban.

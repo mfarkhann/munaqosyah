@@ -1,5 +1,5 @@
-import { NAMA, AYAT, TAJ } from "./data.js?v=20261226f";
-import { JADWAL, MATERI } from "./jadwal.js?v=20261226f";
+import { NAMA, AYAT, TAJ } from "./data.js?v=20261226g";
+import { JADWAL, MATERI } from "./jadwal.js?v=20261226g";
 
 // ---------- dasar ----------
 const $ = document.getElementById("app");
@@ -49,7 +49,7 @@ let SY = null;
 const SYNC = { st: "", err: "", unsub: null, waktu: 0 };
 const tsOf = x => x ? (x.t || Date.parse(x.d || "") || 0) : -1;
 const kunci = x => String(x.t || Date.parse(x.d || "") || 0);
-async function modul() { if (!SY) SY = await import("./sync.js?v=20261226f"); return SY; }
+async function modul() { if (!SY) SY = await import("./sync.js?v=20261226g"); return SY; }
 function keAwan() {
   const peta = a => Object.fromEntries(a.filter(Boolean).map(x => [kunci(x), x]));
   const d = { updated: Date.now(), marks: S.marks, grade: S.grade, days: S.days, quiz: peta(S.quiz.slice(-200)), tests: peta(S.tests.slice(-300)), rec: S.rec };
@@ -164,25 +164,102 @@ function jenisKuis(x) { if (x.k) return x.k; const j = x.judul || ""; return j =
 const jam = t => t ? new Date(t).toLocaleTimeString("id-ID", { hour: "2-digit", minute: "2-digit" }) : "";
 const ayatLemah = () => Object.entries(S.marks).filter(([, v]) => v.m !== "l").map(([k]) => k.split(":").map(Number)).sort((x, y) => x[0] - y[0] || x[1] - y[1]);
 
+// ---------- suara: diputar dari HP bila sudah diunduh, dari internet bila belum ----------
+const SUARA = "suara-juz30";
+const CDN = { Husary_128kbps: "ar.husary", Alafasy_128kbps: "ar.alafasy" };
+const qariNow = () => S.qari || "Husary_128kbps";
+const kunciSuara = (q, s, a) => new URL(`suara/${q}/${pad3(s)}${pad3(a)}.mp3`, location.href).href;
+function nomorGlobal(s, a) { if (s === 1) return a; let n = 5673; for (const x of SURAT) { if (x === s) return n + a - 1; n += AYAT[x].length; } return 0; }
+const semuaSuara = () => [[1, 1], ...SURAT.flatMap(s => AYAT[s].map((_, i) => [s, i + 1]))];
+const DL = { on: false, ok: 0, total: 0, ada: {}, err: "" };
+async function hitungSuara(q = qariNow()) {
+  if (typeof caches === "undefined") return 0;
+  try { const c = await caches.open(SUARA); const awal = new URL(`suara/${q}/`, location.href).href; DL.ada[q] = (await c.keys()).filter(r => r.url.startsWith(awal)).length; } catch (e) { DL.ada[q] = 0; }
+  return DL.ada[q];
+}
+const suaraLengkap = (q = qariNow()) => (DL.ada[q] || 0) >= semuaSuara().length;
+function tulisDL() { const el = document.querySelector("[data-dl]"); if (el) el.textContent = `Mengunduh ${DL.ok} dari ${DL.total} suara…`; }
+async function unduhSuara() {
+  if (DL.on) return;
+  if (typeof caches === "undefined") { toast("HP ini tidak bisa menyimpan suara."); return; }
+  const q = qariNow(), list = semuaSuara();
+  try { await navigator.storage?.persist?.(); } catch (e) { }
+  const c = await caches.open(SUARA);
+  DL.on = true; DL.q = q; DL.total = list.length; DL.ok = 0; DL.err = ""; render();
+  let src = (S.sumber || {})[q] || "";
+  const url = (j, s, a) => j === "cdn" ? `https://cdn.islamic.network/quran/audio/128/${CDN[q]}/${nomorGlobal(s, a)}.mp3` : `https://everyayah.com/data/${q}/${pad3(s)}${pad3(a)}.mp3`;
+  const satu = async (s, a) => {
+    const key = kunciSuara(q, s, a);
+    if (await c.match(key)) return true;
+    for (const j of src ? [src] : ["ea", ...(CDN[q] ? ["cdn"] : [])]) {
+      try {
+        const r = await fetch(url(j, s, a), { mode: "cors" }); if (!r.ok) throw new Error(r.status);
+        const b = await r.blob(); if (b.size < 2000) throw new Error("kosong");
+        await c.put(key, new Response(b, { headers: { "Content-Type": "audio/mpeg" } }));
+        if (!src) { src = j; S.sumber = { ...(S.sumber || {}), [q]: j }; simpan(true); }
+        return true;
+      } catch (e) { }
+    }
+    return false;
+  };
+  const gagal = [];
+  // Berkas pertama menentukan sumber yang bisa diunduh, sisanya diunduh 4 sekaligus.
+  if (await satu(...list[0])) DL.ok++; else gagal.push(list[0]);
+  if (!src) { DL.on = false; DL.err = CDN[q] ? "Suara belum bisa diunduh. Periksa internet, lalu coba lagi." : "Suara qari ini tidak bisa diunduh. Pilih Al-Husary atau Mishary Alafasy."; render(); return; }
+  let idx = 1;
+  const kerja = async () => { while (idx < list.length) { const x = list[idx++]; if (await satu(...x)) DL.ok++; else gagal.push(x); tulisDL(); } };
+  await Promise.all([kerja(), kerja(), kerja(), kerja()]);
+  for (const x of gagal.splice(0)) { if (await satu(...x)) DL.ok++; else gagal.push(x); tulisDL(); }
+  DL.on = false; await hitungSuara(q);
+  DL.err = gagal.length ? `${gagal.length} suara belum terunduh. Tekan Lanjutkan unduh untuk mencoba lagi.` : "";
+  toast(gagal.length ? "Sebagian suara belum terunduh" : "Semua suara sudah tersimpan di HP ini");
+  render();
+}
+async function hapusSuara() {
+  const q = qariNow(); if (!confirm("Hapus suara yang tersimpan untuk qari ini?")) return;
+  const c = await caches.open(SUARA), awal = new URL(`suara/${q}/`, location.href).href;
+  for (const r of await c.keys()) if (r.url.startsWith(awal)) await c.delete(r);
+  await hitungSuara(q); render();
+}
+
 // ---------- pemutar audio ----------
-const P = { q: [], i: 0, rep: 1, k: 0, on: false, s: 0 };
+const DIAM = "data:audio/mpeg;base64,SUQzBAAAAAAAI1RTU0UAAAAPAAADTGF2ZjYwLjE2LjEwMQAAAAAAAAAAAAAA/+M4wAAAAAAAAAAAAEluZm8AAAAPAAAABAAAAfgAkpKSkpKSkpKSkpKSkpKSkpKSkpKSkpKStra2tra2tra2tra2tra2tra2tra2tra2ttvb29vb29vb29vb29vb29vb29vb29vb29v/////////////////////////////////AAAAAExhdmM2MC4zMQAAAAAAAAAAAAAAACQDoAAAAAAAAAH4QRrVIQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA/+MYxAAAAANIAAAAAExBTUUzLjEwMFVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVV/+MYxDsAAANIAAAAAFVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVV/+MYxHYAAANIAAAAAFVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVV/+MYxLEAAANIAAAAAFVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVV";
+const P = { q: [], i: 0, rep: 1, k: 0, on: false, s: 0, tok: 0, main: false };
+let blobUrl = null;
+async function sumberSuara(s, a) {
+  try {
+    if (typeof caches !== "undefined") {
+      const r = await (await caches.open(SUARA)).match(kunciSuara(qariNow(), s, a));
+      if (r) { const b = await r.blob(); if (blobUrl) URL.revokeObjectURL(blobUrl); blobUrl = URL.createObjectURL(b); return blobUrl; }
+    }
+  } catch (e) { }
+  return audioUrl(s, a);
+}
 function putar(list, opsi = {}) {
-  P.q = list; P.i = 0; P.k = 0; P.rep = opsi.rep || S.rep || 1; P.on = true; P.s = opsi.s || 0;
-  AUD.playbackRate = S.speed || 1;
+  P.q = list; P.i = opsi.dari || 0; P.k = 0; P.rep = opsi.rep || S.rep || 1; P.on = true; P.s = opsi.s || 0;
+  // Dipanggil langsung dari ketukan: putar suara hening dulu supaya HP mengizinkan ayat berikutnya diputar otomatis.
+  P.main = false; AUD.src = DIAM; const pr = AUD.play(); if (pr && pr.catch) pr.catch(() => { });
   mainkan();
 }
-function mainkan() {
-  if (!P.on || P.i >= P.q.length) { P.on = false; sorot(null); render(); return; }
-  const [s, a] = P.q[P.i];
-  AUD.src = audioUrl(s, a); AUD.playbackRate = S.speed || 1;
-  AUD.play().catch(() => { P.on = false; toast("Audio tidak bisa diputar. Periksa internet."); render(); });
+async function mainkan() {
+  if (!P.on || P.i >= P.q.length) { P.on = false; P.main = false; sorot(null); render(); return; }
+  const tok = ++P.tok, [s, a] = P.q[P.i];
+  P.main = false; P.dicatat = false;
+  const src = await sumberSuara(s, a);
+  if (tok !== P.tok || !P.on) return;
+  AUD.src = src; AUD.playbackRate = S.speed || 1; P.main = true;
+  const pr = AUD.play();
+  if (pr && pr.catch) pr.catch(err => { if (tok !== P.tok || (err && err.name === "AbortError")) return; P.on = false; P.main = false; toast(String(src).startsWith("blob:") ? "Suara tidak bisa diputar." : "Suara tidak bisa diputar. Periksa internet, atau unduh suara di Pengaturan."); render(); });
   sorot(s === 1 ? null : `${s}:${a}`);
   render();
 }
-AUD.addEventListener("ended", () => { if (!P.on) return; P.k++; if (P.k < P.rep) { AUD.currentTime = 0; AUD.play(); return; } const [s, a] = P.q[P.i]; if (s !== 1) catatDengar(s, a); P.k = 0; P.i++; mainkan(); });
-function catatDengar(s, a) { const D = hariIni(), k = `${s}:${a}`; D.dg ||= []; if (!D.dg.includes(k)) { D.dg.push(k); simpan(); cekLangkah(); } }
-AUD.addEventListener("error", () => { if (P.on) { P.on = false; toast("Audio gagal dimuat. Periksa internet."); render(); } });
-function berhenti() { P.on = false; AUD.pause(); sorot(null); render(); }
+// Ayat dihitung sudah didengar bila diputar sampai habis, atau hampir habis untuk HP yang kadang tidak memberi tanda selesai.
+function catatJikaHabis() { if (!P.on || !P.main || P.dicatat) return; const [s, a] = P.q[P.i] || []; if (s && s !== 1) { P.dicatat = true; catatDengar(s, a); } }
+AUD.addEventListener("timeupdate", () => { if (P.main && AUD.duration && isFinite(AUD.duration) && AUD.currentTime >= AUD.duration * 0.9) catatJikaHabis(); });
+AUD.addEventListener("ended", () => { if (!P.on || !P.main) return; catatJikaHabis(); P.k++; if (P.k < P.rep) { AUD.currentTime = 0; const pr = AUD.play(); if (pr && pr.catch) pr.catch(() => { }); return; } P.k = 0; P.i++; mainkan(); });
+function catatDengar(s, a) { const D = hariIni(), k = `${s}:${a}`; D.dg ||= []; if (!D.dg.includes(k)) { D.dg.push(k); simpan(); cekLangkah(); const el = document.querySelector(`[data-key="${k}"] .dg`); if (el) el.textContent = "✓ didengar"; } }
+AUD.addEventListener("error", () => { if (P.on && P.main) { P.on = false; P.main = false; toast("Suara gagal dimuat. Periksa internet, atau unduh suara di Pengaturan."); render(); } });
+function berhenti() { P.on = false; P.main = false; P.tok++; AUD.pause(); sorot(null); render(); }
 function sorot(k) {
   document.querySelectorAll(".ayah.now").forEach(e => e.classList.remove("now"));
   if (!k) return;
@@ -289,6 +366,7 @@ function pemutarBar(list) {
 // Dengar dan murojaah: daftar surat dari V.list
 function vSurat() {
   const list = V.list, mode = V.mode, i = V.i || 0, s = list[i];
+  const dgSet = new Set(S.days[hari()]?.dg || []);
   const n = AYAT[s].length;
   const tabs = list.length > 1 ? `<div class="row">${list.map((x, k) => `<button class="sm ${k === i ? "" : "g"}" data-act="pilihIdx" data-i="${k}">${esc(nm(x))}</button>`).join("")}</div>` : "";
   let body = "";
@@ -296,7 +374,7 @@ function vSurat() {
     const key = `${s}:${a}`, m = S.marks[key];
     if (mode === "dengar") {
       body += `<div class="ayah" data-key="${key}"><div class="ar">${teksTajwid(s, a)} ${nomor(a)}</div>
-      <button class="sm g" data-act="play1" data-s="${s}" data-a="${a}">🔊</button></div>`;
+      <button class="sm g" data-act="play1" data-s="${s}" data-a="${a}">🔊</button> <small class="dg ok-t">${dgSet.has(key) ? "✓ didengar" : ""}</small></div>`;
     } else {
       const buka = V.buka?.[key];
       const w = words(AYAT[s][a - 1]);
@@ -311,9 +389,15 @@ function vSurat() {
   ${tabs}<h2>${esc(nm(s))} <span class="ar" style="font-size:1.3rem">${NAMA[s][1]}</span></h2>
   ${mode === "murojaah" ? `<p class="mut"><small>Baca satu ayat dari ingatan dengan suara keras, lalu tekan Intip untuk mengecek, dan tandai. Ditandai: ${st.l} lancar, ${st.t} tersendat, ${st.b} lupa dari ${n} ayat.</small></p>
   <div class="row"><label><input type="checkbox" data-chg="hint"${V.hint ? " checked" : ""}> Tampilkan kata pertama</label> <button class="sm g" data-act="bukaSemua">Buka semua</button> <button class="sm g" data-act="tutupSemua">Tutup semua</button></div>` : ""}
-  ${pemutarBar()}
-  <div class="card"><div class="bas">${BAS}</div>${body}</div>
+  ${mode === "dengar" ? infoDengar(s, dgSet) : ""}${pemutarBar()} <div class="card"><div class="bas">${BAS}</div>${body}</div>
   ${i < list.length - 1 ? `<button data-act="pilihIdx" data-i="${i + 1}">Surat berikutnya: ${esc(nm(list[i + 1]))} →</button>` : `<button data-act="selesaiSurat">✅ Selesai</button>`}`;
+}
+
+function infoDengar(s, dgSet) {
+  const n = AYAT[s].length, sdh = AYAT[s].filter((_, i) => dgSet.has(`${s}:${i + 1}`)).length;
+  const belum = AYAT[s].findIndex((_, i) => !dgSet.has(`${s}:${i + 1}`));
+  const unduh = !suaraLengkap() ? `<p class="mut"><small>Suara diputar dari internet. Supaya bisa tanpa internet, unduh suara di Pengaturan.</small> <button class="sm g" data-act="nav" data-to="set">Buka Pengaturan</button></p>` : "";
+  return `<div class="card"><p>Sudah didengar sampai habis hari ini: <b>${sdh} dari ${n} ayat</b>.</p>${sdh && belum >= 0 && !P.on ? `<button data-act="playList" data-dari="${belum + 1}">▶️ Lanjutkan dari ayat ${belum + 1}</button>` : ""}${unduh}</div>`;
 }
 
 // ---------- kuis ----------
@@ -589,13 +673,23 @@ function vPSet() {
 function vSet() {
   return `<h1>Pengaturan</h1>${vSinkron()}
   <div class="card"><p>Suara qari: <select data-chg="qari">${Object.entries(QARI).map(([k, v]) => `<option value="${k}"${(S.qari || "Husary_128kbps") === k ? " selected" : ""}>${esc(v)}</option>`).join("")}</select></p>
-  <p><label><input type="checkbox" data-chg="warna"${S.warna !== false ? " checked" : ""}> Tampilkan warna tajwid saat membaca</label></p>
+  ${kartuSuara()}<p><label><input type="checkbox" data-chg="warna"${S.warna !== false ? " checked" : ""}> Tampilkan warna tajwid saat membaca</label></p>
   <p>Nama: <input data-chg="nama" value="${esc(S.name)}" maxlength="20"></p>
   <button class="g" data-act="cadangan">💾 Unduh cadangan data</button>
   <label class="g" style="display:inline-block"><input type="file" accept=".json" data-chg="pulihkan" style="max-width:220px"> <small>Pulihkan cadangan</small></label></div>
   <div class="card"><p class="mut"><small>Untuk Ayah atau Bunda: mode orang tua menampilkan kemajuan, nilai setoran, rekaman, dan tes ala penguji.</small></p><button class="w" data-act="modeOrtu">Mode orang tua di HP ini</button></div>
-  ${KREDIT}<p class="mut"><small>Data latihan tersimpan di HP ini, dan ikut tersinkron bila sudah dihubungkan dengan kode keluarga. Teks bisa dibuka tanpa internet, audio butuh internet.</small></p>`;
+  ${KREDIT}<p class="mut"><small>Data latihan tersimpan di HP ini, dan ikut tersinkron bila sudah dihubungkan dengan kode keluarga. Teks dan tampilan bisa dibuka tanpa internet. Suara bisa tanpa internet setelah diunduh.</small></p>`;
 }
+function kartuSuara() {
+  const q = qariNow(), n = DL.ada[q] || 0, tot = semuaSuara().length;
+  const st = DL.on ? `<p data-dl>Mengunduh ${DL.ok} dari ${DL.total} suara…</p><p class="mut"><small>Biarkan layar ini terbuka sampai selesai.</small></p>`
+    : n >= tot ? `<p class="ok-t">✅ Semua suara juz 30 (${tot} berkas) sudah tersimpan. Suara bisa diputar tanpa internet.</p><button class="sm w" data-act="hapusSuara">Hapus suara tersimpan</button>`
+    : `<p>${n ? `${n} dari ${tot} suara sudah tersimpan.` : "Suara belum tersimpan, jadi diputar dari internet."}</p><button data-act="unduhSuara">⬇️ ${n ? "Lanjutkan unduh" : "Unduh semua suara juz 30"}</button><p class="mut"><small>Sekitar 60 MB untuk satu qari. Sebaiknya pakai Wi-Fi.</small></p>`;
+  const standalone = typeof matchMedia === "function" && matchMedia("(display-mode: standalone)").matches;
+  const pasang = PASANG ? `<button class="g" data-act="pasang">📲 Pasang di layar utama</button>` : standalone ? "" : `<p class="mut"><small>Supaya bisa dibuka seperti aplikasi tanpa internet, pasang web ini di layar utama: di Chrome pilih menu ⋮ lalu Tambahkan ke layar utama, di iPhone tekan Bagikan lalu Tambah ke Layar Utama.</small></p>`;
+  return `<div style="border:1px solid #e6e0d0;border-radius:10px;padding:8px 10px;margin:6px 0"><b>Suara tanpa internet</b>${st}${DL.err ? `<p class="bad-t"><small>${esc(DL.err)}</small></p>` : ""}${pasang}</div>`;
+}
+
 function vSinkron() {
   if (S.sync?.kid) {
     const jam = SYNC.waktu ? new Date(SYNC.waktu).toLocaleTimeString("id-ID", { hour: "2-digit", minute: "2-digit" }) : "";
@@ -652,7 +746,10 @@ const A = {
   goKuisBebas() { mulaiKuis("Kuis juz 30", ["sambung", "lengkapi", "surat", "urutan", "tajwid"], SURAT, 10, "juz30"); },
   pilihIdx(e) { if (P.on) berhenti(); V.i = +e.dataset.i; render(); window.scrollTo(0, 0); },
   selesaiSurat() { go("home"); },
-  playList() { const s = V.list[V.i || 0]; putar([[1, 1], ...AYAT[s].map((_, i) => [s, i + 1])], { s }); },
+  playList(e) { const s = V.list[V.i || 0], dari = +(e && e.dataset && e.dataset.dari) || 0; putar([[1, 1], ...AYAT[s].map((_, i) => [s, i + 1])], { s, dari }); },
+  unduhSuara() { unduhSuara(); },
+  hapusSuara() { hapusSuara(); },
+  pasang() { if (PASANG) { PASANG.prompt(); PASANG = null; render(); } },
   playLemah() { putar(ayatLemah(), { rep: 3 }); },
   stop() { berhenti(); },
   play1(e) { putar([[+e.dataset.s, +e.dataset.a]], { rep: 1 }); },
@@ -716,7 +813,7 @@ $.addEventListener("change", async e => {
   else if (c === "hint") { V.hint = t.checked; render(); return; }
   else if (c === "grade") { const s = t.dataset.s; S.grade[s] = { ...(S.grade[s] || {}), g: t.value, d: hari(), t: Date.now() }; }
   else if (c === "note") { const s = t.dataset.s; S.grade[s] = { ...(S.grade[s] || {}), n: t.value.slice(0, 200), t: Date.now() }; if (!S.grade[s].g) S.grade[s].g = ""; }
-  else if (c === "qari") S.qari = t.value;
+  else if (c === "qari") { S.qari = t.value; simpan(); await hitungSuara(); render(); return; }
   else if (c === "warna") S.warna = t.checked;
   else if (c === "nama") { if (t.value.trim()) S.name = t.value.trim().slice(0, 20); }
   else if (c === "pulihkan") {
@@ -729,4 +826,7 @@ $.addEventListener("change", async e => {
 
 render();
 if (S.sync?.kid) mulaiSinkron();
+let PASANG = null;
+window.addEventListener("beforeinstallprompt", e => { e.preventDefault(); PASANG = e; if (V.scr === "set" || V.scr === "pSet") renderAman(); });
+hitungSuara().then(() => { if (V.scr === "set" || V.scr === "surat") renderAman(); });
 if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catch(() => { /* tetap jalan tanpa offline */ });

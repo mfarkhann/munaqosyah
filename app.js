@@ -1,5 +1,5 @@
-import { NAMA, AYAT, TAJ } from "./data.js?v=20261226b";
-import { JADWAL, MATERI } from "./jadwal.js?v=20261226b";
+import { NAMA, AYAT, TAJ } from "./data.js?v=20261226d";
+import { JADWAL, MATERI } from "./jadwal.js?v=20261226d";
 
 // ---------- dasar ----------
 const $ = document.getElementById("app");
@@ -33,10 +33,67 @@ const audioUrl = (s, a) => `https://everyayah.com/data/${S.qari || "Husary_128kb
 const KEY = "mq.v1";
 let S;
 try { S = JSON.parse(localStorage.getItem(KEY)) || {}; } catch (e) { S = {}; }
-S.marks ||= {}; S.grade ||= {}; S.quiz ||= []; S.days ||= {}; S.tests ||= [];
-const simpan = () => { try { localStorage.setItem(KEY, JSON.stringify(S)); } catch (e) { toast("Penyimpanan penuh atau diblokir"); } };
+S.marks ||= {}; S.grade ||= {}; S.quiz ||= []; S.days ||= {}; S.tests ||= []; S.rec ||= {};
+const simpan = (lokalSaja) => { try { localStorage.setItem(KEY, JSON.stringify(S)); } catch (e) { toast("Penyimpanan penuh atau diblokir"); } if (!lokalSaja) jadwalkanKirim(); };
 const hariIni = () => (S.days[hari()] ||= { steps: {} });
 const tandaiLangkah = k => { const d = hariIni(); if (!d.steps[k]) { d.steps[k] = Date.now(); simpan(); } };
+// ---------- sinkron (Firebase yang sama dengan aplikasi matematika, kode keluarga yang sama) ----------
+let SY = null;
+const SYNC = { st: "", err: "", unsub: null, waktu: 0 };
+const tsOf = x => x ? (x.t || Date.parse(x.d || "") || 0) : -1;
+const kunci = x => String(x.t || Date.parse(x.d || "") || 0);
+async function modul() { if (!SY) SY = await import("./sync.js?v=20261226d"); return SY; }
+function keAwan() {
+  const peta = a => Object.fromEntries(a.filter(Boolean).map(x => [kunci(x), x]));
+  const d = { updated: Date.now(), marks: S.marks, grade: S.grade, days: S.days, quiz: peta(S.quiz.slice(-200)), tests: peta(S.tests.slice(-300)), rec: S.rec };
+  if (S.name) d.name = S.name; // tanpa nama, nama yang sudah ada di server dipertahankan
+  return d;
+}
+function gabung(r) {
+  if (!r) return false;
+  let ubah = false;
+  const per = (lok, rem) => { for (const [k, v] of Object.entries(rem || {})) if (tsOf(v) > tsOf(lok[k])) { lok[k] = v; ubah = true; } };
+  per(S.marks, r.marks); per(S.grade, r.grade); per(S.rec, r.rec);
+  for (const [d, v] of Object.entries(r.days || {})) { const L = (S.days[d] ||= { steps: {} }); for (const [k, w] of Object.entries(v.steps || {})) if (!L.steps[k]) { L.steps[k] = w; ubah = true; } }
+  const satukan = (arr, rem) => { const ada = new Set(arr.map(kunci)); let tambah = false; for (const [k, v] of Object.entries(rem || {})) if (!ada.has(k)) { arr.push(v); tambah = true; } if (tambah) { arr.sort((a, b) => tsOf(a) - tsOf(b)); ubah = true; } };
+  satukan(S.quiz, r.quiz); satukan(S.tests, r.tests);
+  if (!S.name && r.name) { S.name = r.name; ubah = true; }
+  return ubah;
+}
+let kirimT = null;
+function jadwalkanKirim() { if (!S.sync?.kid) return; clearTimeout(kirimT); kirimT = setTimeout(kirimSekarang, 1500); }
+function errSync(e) {
+  const c = (e && e.code) || "";
+  if (c.includes("permission")) return "Aturan Firebase untuk web ini belum ditempel, atau kode keluarga salah.";
+  if (c.includes("unavailable") || !navigator.onLine) return "Belum ada internet. Data dikirim otomatis saat tersambung.";
+  return "Gagal sinkron (" + (c || (e && e.message) || "galat") + ").";
+}
+async function kirimSekarang() {
+  if (!S.sync?.kid) return;
+  try { const m = await modul(); await m.kirim(S.sync.fid, S.sync.kid, keAwan()); SYNC.st = "ok"; SYNC.err = ""; SYNC.waktu = Date.now(); }
+  catch (e) { SYNC.st = "gagal"; SYNC.err = errSync(e); }
+  if (V.scr === "ortu") renderAman();
+}
+async function mulaiSinkron() {
+  if (!S.sync?.kid) return;
+  try {
+    const m = await modul(); await m.masuk();
+    if (SYNC.unsub) SYNC.unsub();
+    let pertama = true;
+    SYNC.unsub = m.pantau(S.sync.fid, S.sync.kid,
+      r => { const ubah = gabung(r); if (pertama) { pertama = false; kirimSekarang(); } SYNC.st = "ok"; SYNC.err = ""; SYNC.waktu = Date.now(); if (ubah) simpan(true); if (ubah || V.scr === "ortu") renderAman(); },
+      e => { SYNC.st = "gagal"; SYNC.err = errSync(e); if (V.scr === "ortu") render(); });
+  } catch (e) { SYNC.st = "gagal"; SYNC.err = errSync(e); if (V.scr === "ortu") render(); }
+}
+async function kirimRekamanKeAwan(s, blob, t) {
+  if (!S.sync?.kid) return;
+  try { const m = await modul(); const n = await m.kirimRekaman(S.sync.fid, S.sync.kid, s, blob); S.rec[s] = { d: hari(), t, n, type: blob.type }; simpan(); toast("Rekaman terkirim ke HP orang tua"); }
+  catch (e) { toast("Rekaman tersimpan di HP ini, tetapi belum terkirim"); }
+}
+window.addEventListener("online", () => kirimSekarang());
+// Jangan menggambar ulang saat orang tua sedang mengetik, supaya ketikan tidak hilang.
+function renderAman() { const a = document.activeElement; if (a && /INPUT|TEXTAREA|SELECT/.test(a.tagName || "")) return; render(); }
+
 
 // Rekaman disimpan di IndexedDB (hanya di perangkat ini).
 const idb = new Promise(res => {
@@ -125,7 +182,8 @@ function vNama() {
   return `<h1>Assalamu'alaikum!</h1><div class="card"><p>Siapa nama panggilanmu?</p>
   <input id="nm" maxlength="20" placeholder="nama panggilan" style="width:100%"><br>
   <button data-act="simpanNama">Mulai</button></div>
-  <p class="mut"><small>Kemajuan latihan disimpan di perangkat ini.</small></p>`;
+  <p class="mut"><small>Kemajuan latihan disimpan di perangkat ini.</small></p>
+  <p><button class="g" data-act="keOrtu">Orang tua? Hubungkan dengan kode keluarga</button></p>`;
 }
 
 function vHome() {
@@ -313,20 +371,23 @@ function vRekam() {
 }
 async function isiPutarRekaman() {
   for (const el of document.querySelectorAll("[data-recplay]")) {
-    const s = el.dataset.recplay, r = await recGet(String(s));
-    if (r && r.blob) { const u = URL.createObjectURL(r.blob); el.innerHTML = `<audio controls src="${u}" style="max-width:100%"></audio><br><small class="mut">Direkam ${esc(tglTeks(r.d))}</small>`; }
+    const s = el.dataset.recplay, r = await recGet(String(s)), meta = S.rec[s];
+    if (r && r.blob && (!meta || (r.t || 0) >= meta.t)) { const u = URL.createObjectURL(r.blob); el.innerHTML = `<audio controls src="${u}" style="max-width:100%"></audio><br><small class="mut">Direkam ${esc(tglTeks(r.d))}</small>`; }
+    else if (meta && S.sync?.kid) el.innerHTML = `<button class="sm g" data-act="ambilRek" data-s="${s}">⬇️ Ambil rekaman ${esc(tglTeks(meta.d))}</button>`;
   }
 }
 async function recStart(s) {
   if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === "undefined") { toast("Perangkat ini tidak bisa merekam."); return; }
   try {
     const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-    const mr = new MediaRecorder(stream), parts = [];
+    let mr; try { mr = new MediaRecorder(stream, { audioBitsPerSecond: 32000 }); } catch (e) { mr = new MediaRecorder(stream); } const parts = [];
     mr.ondataavailable = e => e.data.size && parts.push(e.data);
     mr.onstop = async () => {
       stream.getTracks().forEach(t => t.stop());
       const blob = new Blob(parts, { type: mr.mimeType || "audio/webm" });
-      try { await recPut(String(s), { blob, d: hari(), t: Date.now() }); tandaiLangkah("rekam"); toast("Rekaman tersimpan"); } catch (e) { toast("Rekaman gagal disimpan"); }
+      const t0 = Date.now();
+      try { await recPut(String(s), { blob, d: hari(), t: t0, type: blob.type }); tandaiLangkah("rekam"); toast("Rekaman tersimpan"); } catch (e) { toast("Rekaman gagal disimpan"); }
+      kirimRekamanKeAwan(s, blob, t0);
       REC = null; render();
     };
     REC = { s, mr, t0: Date.now(), detik: 0 };
@@ -397,7 +458,7 @@ function vOrtu() {
     <input data-chg="note" data-s="${s}" value="${esc(g?.n || "")}" placeholder="catatan" style="width:100%;margin-top:4px"></td>
     <td data-recplay="${s}"></td></tr>`; }).join("");
   const kuis = S.quiz.slice(-12).reverse().map(q => `<tr><td>${esc(q.d.slice(5))}</td><td>${esc(q.judul)}</td><td>${q.ok}/${q.n}</td></tr>`).join("");
-  return `<h1>Orang tua</h1>
+  return `<h1>Orang tua</h1>${vSinkron()}
   <div class="card"><h2>Ringkasan</h2><p>Hari latihan berturut-turut: <b>${streak()}</b>. Ayat bertanda: <b>${ayatLemah().length}</b>.</p>
   <table><tr><th>Tanggal</th><th>Langkah selesai</th></tr>${hariList.map(d => `<tr><td>${esc(d.slice(5))}</td><td>${Object.keys(S.days[d].steps).map(k => ({ dengar: "dengar", murojaah: "murojaah", kuis: "kuis", tajwid: "tajwid", rekam: "rekam", sim: "simulasi" })[k] || k).join(", ") || "–"}</td></tr>`).join("") || `<tr><td colspan="2" class="mut">Belum ada latihan.</td></tr>`}</table></div>
   <div class="card"><h2>Tes ala penguji</h2><p class="mut"><small>Ayah atau Bunda memegang HP ini. Web memilih ayat acak, Anda bacakan, anak melanjutkan tanpa melihat.</small></p>
@@ -412,6 +473,20 @@ function vOrtu() {
   <button class="g" data-act="cadangan">💾 Unduh cadangan data</button>
   <label class="g" style="display:inline-block"><input type="file" accept=".json" data-chg="pulihkan" style="max-width:220px"> <small>Pulihkan cadangan</small></label></div>
   <p class="mut"><small>Teks Al-Qur'an: Tanzil Project (tanzil.net), melalui AlQuran Cloud, tidak diubah. Warna tajwid: data quran-tajweed oleh Collin Fair (CC BY 4.0). Audio: everyayah.com. Semua data latihan tersimpan di perangkat ini saja. Teks bisa dibuka tanpa internet, audio butuh internet.</small></p>`;
+}
+function vSinkron() {
+  if (S.sync?.kid) {
+    const jam = SYNC.waktu ? new Date(SYNC.waktu).toLocaleTimeString("id-ID", { hour: "2-digit", minute: "2-digit" }) : "";
+    const st = SYNC.st === "ok" ? `<span class="ok-t">✅ Tersinkron${jam ? " pukul " + jam : ""}</span>` : SYNC.st === "gagal" ? `<span class="bad-t">⚠️ ${esc(SYNC.err)}</span>` : "Menghubungkan…";
+    return `<div class="card"><h2>Sinkron</h2><p>Data <b>${esc(S.name)}</b> tersinkron lewat kode keluarga. ${st}</p>
+    <p class="mut"><small>HP lain yang memasukkan kode keluarga yang sama dan memilih ${esc(S.name)} melihat kemajuan, nilai, dan rekaman yang sama.</small></p>
+    <button class="g sm" data-act="syncNow">Sinkron sekarang</button> <button class="w sm" data-act="syncPutus">Putuskan di HP ini</button></div>`;
+  }
+  const pil = V.anakList ? `<p><b>Pilih data anak:</b></p>${V.anakList.map(k => `<button class="g" data-act="syncPilih" data-id="${esc(k.id)}">Pakai data ${esc(k.name)}</button>`).join("")}
+    ${S.name ? `<button data-act="syncBaru">Buat data baru untuk ${esc(S.name)}</button>` : V.anakList.length ? "" : `<p class="mut">Belum ada data anak. Hubungkan dulu dari HP anak.</p>`}` : "";
+  return `<div class="card"><h2>Sinkron ke HP lain</h2><p>Masukkan kode keluarga yang sama dengan aplikasi Latihan Matematika, di HP anak dan di HP Ayah atau Bunda.</p>
+  <input id="kode" type="text" autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="kode keluarga" style="width:100%"><br>
+  <button data-act="syncHubung">Hubungkan</button>${V.syncMsg ? `<p class="bad-t"><small>${esc(V.syncMsg)}</small></p>` : ""}${pil}</div>`;
 }
 function vTes() {
   if (!TES) return `<button data-act="tesMulai">Mulai tes (10 ayat)</button>`;
@@ -459,9 +534,9 @@ const A = {
   intip(e) { V.buka ||= {}; V.buka[e.dataset.k] = !V.buka[e.dataset.k]; render(); },
   bukaSemua() { const s = V.list[V.i || 0]; V.buka = {}; AYAT[s].forEach((_, i) => V.buka[`${s}:${i + 1}`] = true); render(); },
   tutupSemua() { V.buka = {}; render(); },
-  tanda(e) { S.marks[e.dataset.k] = { m: e.dataset.m, d: hari() }; simpan(); if (V.scr === "surat") { const [s] = e.dataset.k.split(":").map(Number); const st = statusSurat(s); if (st.l + st.t + st.b === st.n) tandaiLangkah("murojaah"); } render(); },
+  tanda(e) { S.marks[e.dataset.k] = { m: e.dataset.m, d: hari(), t: Date.now() }; simpan(); if (V.scr === "surat") { const [s] = e.dataset.k.split(":").map(Number); const st = statusSurat(s); if (st.l + st.t + st.b === st.n) tandaiLangkah("murojaah"); } render(); },
   jawab(e) { if (Q.jawab !== null) return; Q.jawab = +e.dataset.k; if (Q.jawab === Q.soal[Q.i].ok) Q.benar++; render(); },
-  lanjut() { Q.i++; Q.jawab = null; if (Q.i >= Q.soal.length) { S.quiz.push({ d: hari(), judul: Q.judul, ok: Q.benar, n: Q.soal.length }); S.quiz = S.quiz.slice(-200); simpan(); if (Q.benar / Q.soal.length >= 0.5) tandaiLangkah(Q.langkah); } render(); window.scrollTo(0, 0); },
+  lanjut() { Q.i++; Q.jawab = null; if (Q.i >= Q.soal.length) { S.quiz.push({ d: hari(), judul: Q.judul, ok: Q.benar, n: Q.soal.length, t: Date.now() }); S.quiz = S.quiz.slice(-200); simpan(); if (Q.benar / Q.soal.length >= 0.5) tandaiLangkah(Q.langkah); } render(); window.scrollTo(0, 0); },
   ulangKuis() { mulaiKuis(Q.judul, Q.jenis.split(","), Q.ss, Q.soal.length, Q.langkah, Q.fokus); },
   kuisTajwid() { mulaiKuis("Kuis tajwid", ["tajwid"], V.ss, 8, "tajwid", V.aturan || []); },
   tjIdx(e) { V.i = +e.dataset.i; render(); },
@@ -474,12 +549,33 @@ const A = {
   rekamSurat(e) { go("rekam", { ss: [+e.dataset.s] }); },
   simBuka() { SIM.buka = true; render(); },
   simNilai(e) { const L = SIM.langkah[SIM.i], m = e.dataset.m; SIM.hasil.push(m);
-    if (m !== "l") { const a0 = L.k === "akhir" ? L.a : L.k === "awal" ? 1 : L.a + 1; const k = `${L.s}:${a0}`; if (!S.marks[k] || S.marks[k].m === "l") S.marks[k] = { m, d: hari() }; }
+    if (m !== "l") { const a0 = L.k === "akhir" ? L.a : L.k === "awal" ? 1 : L.a + 1; const k = `${L.s}:${a0}`; if (!S.marks[k] || S.marks[k].m === "l") S.marks[k] = { m, d: hari(), t: Date.now() }; }
     SIM.i++; SIM.buka = false; if (SIM.i >= SIM.langkah.length) tandaiLangkah("sim"); simpan(); render(); window.scrollTo(0, 0); },
   simBaru() { SIM = buatSim(); render(); },
   tesMulai() { const pool = SURAT.flatMap(s => AYAT[s].slice(0, -1).map((_, i) => [s, i + 1])); TES = { q: shuffle(pool).slice(0, 10), i: 0, n: 10, h: [], lihat: false }; render(); },
   tesLihat() { TES.lihat = true; render(); },
-  tesNilai(e) { const [s, a] = TES.q[TES.i], m = e.dataset.m; TES.h.push(m); S.tests.push({ d: hari(), k: `${s}:${a}`, r: m }); if (m !== "l") S.marks[`${s}:${a + 1}`] = { m, d: hari() }; simpan(); TES.i++; TES.lihat = false; render(); },
+  tesNilai(e) { const [s, a] = TES.q[TES.i], m = e.dataset.m; TES.h.push(m); S.tests.push({ d: hari(), k: `${s}:${a}`, r: m, t: Date.now() }); if (m !== "l") S.marks[`${s}:${a + 1}`] = { m, d: hari(), t: Date.now() }; simpan(); TES.i++; TES.lihat = false; render(); },
+  keOrtu() { go("ortu"); },
+  syncNow() { mulaiSinkron(); },
+  syncPutus() { if (!confirm("Putuskan sinkron di HP ini? Data di HP ini tetap ada.")) return; if (SYNC.unsub) SYNC.unsub(); SYNC.unsub = null; delete S.sync; SYNC.st = ""; simpan(true); render(); },
+  async syncHubung() {
+    const kode = document.getElementById("kode").value;
+    if (kode.trim().length < 4) { V.syncMsg = "Isi kode keluarga dulu."; render(); return; }
+    V.syncMsg = ""; toast("Menghubungkan…");
+    try {
+      const m = await modul(), fid = await m.famId(kode);
+      if (!(await m.adaKeluarga(fid))) { V.syncMsg = "Kode keluarga tidak ditemukan. Pakai kode yang sama dengan aplikasi matematika."; render(); return; }
+      V.fid = fid; V.anakList = await m.daftarAnak(fid); render();
+    } catch (e) { V.syncMsg = errSync(e); render(); }
+  },
+  syncPilih(e) { S.sync = { fid: V.fid, kid: e.dataset.id }; V.anakList = null; simpan(true); mulaiSinkron(); render(); },
+  syncBaru() { S.sync = { fid: V.fid, kid: "a" + Date.now().toString(36) + Math.random().toString(36).slice(2, 6) }; V.anakList = null; simpan(true); mulaiSinkron(); render(); },
+  async ambilRek(e) {
+    const s = e.dataset.s, meta = S.rec[s]; if (!meta) return;
+    e.disabled = true; e.textContent = "Mengambil…";
+    try { const m = await modul(); const blob = await m.ambilRekaman(S.sync.fid, S.sync.kid, s, meta.n, meta.type); await recPut(String(s), { blob, d: meta.d, t: meta.t, type: meta.type }); render(); }
+    catch (err) { toast("Rekaman belum bisa diambil"); e.disabled = false; e.textContent = "⬇️ Coba lagi"; }
+  },
   cadangan() { const b = new Blob([JSON.stringify(S, null, 1)], { type: "application/json" }); const a = document.createElement("a"); a.href = URL.createObjectURL(b); a.download = `munaqosyah-${hari()}.json`; a.click(); },
 };
 $.addEventListener("click", e => { const t = e.target.closest("[data-act]"); if (!t || t.disabled) return; const f = A[t.dataset.act]; if (f) f(t); });
@@ -489,8 +585,8 @@ $.addEventListener("change", async e => {
   if (c === "rep") { S.rep = +t.value; P.rep = S.rep; }
   else if (c === "speed") { S.speed = +t.value; AUD.playbackRate = S.speed; }
   else if (c === "hint") { V.hint = t.checked; render(); return; }
-  else if (c === "grade") { const s = t.dataset.s; if (t.value) S.grade[s] = { ...(S.grade[s] || {}), g: t.value, d: hari() }; else delete S.grade[s]; }
-  else if (c === "note") { const s = t.dataset.s; S.grade[s] = { ...(S.grade[s] || {}), n: t.value.slice(0, 200) }; if (!S.grade[s].g) S.grade[s].g = ""; }
+  else if (c === "grade") { const s = t.dataset.s; S.grade[s] = { ...(S.grade[s] || {}), g: t.value, d: hari(), t: Date.now() }; }
+  else if (c === "note") { const s = t.dataset.s; S.grade[s] = { ...(S.grade[s] || {}), n: t.value.slice(0, 200), t: Date.now() }; if (!S.grade[s].g) S.grade[s].g = ""; }
   else if (c === "qari") S.qari = t.value;
   else if (c === "warna") S.warna = t.checked;
   else if (c === "nama") { if (t.value.trim()) S.name = t.value.trim().slice(0, 20); }
@@ -503,4 +599,5 @@ $.addEventListener("change", async e => {
 });
 
 render();
+if (S.sync?.kid) mulaiSinkron();
 if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catch(() => { /* tetap jalan tanpa offline */ });

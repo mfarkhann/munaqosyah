@@ -1,5 +1,5 @@
-import { NAMA, AYAT, TAJ } from "./data.js?v=20261226e";
-import { JADWAL, MATERI } from "./jadwal.js?v=20261226e";
+import { NAMA, AYAT, TAJ } from "./data.js?v=20261226f";
+import { JADWAL, MATERI } from "./jadwal.js?v=20261226f";
 
 // ---------- dasar ----------
 const $ = document.getElementById("app");
@@ -39,14 +39,17 @@ function normRec(o) { const out = {}; for (const [k, v] of Object.entries(o || {
 S.rec = normRec(S.rec);
 const ORTU = () => S.peran === "ortu";
 const simpan = (lokalSaja) => { try { localStorage.setItem(KEY, JSON.stringify(S)); } catch (e) { toast("Penyimpanan penuh atau diblokir"); } if (!lokalSaja) jadwalkanKirim(); };
+// Centang dari versi lama (sebelum aturan "selesai penuh") tidak dihitung lagi.
+const CUT = 1798256000000;
+const sudah = (o, k) => ((o && o[k]) || 0) >= CUT;
 const hariIni = () => (S.days[hari()] ||= { steps: {} });
-const tandaiLangkah = k => { const d = hariIni(); if (!d.steps[k]) { d.steps[k] = Date.now(); simpan(); } };
+const tandaiLangkah = k => { const d = hariIni(); if (!sudah(d.steps, k)) { d.steps[k] = Date.now(); simpan(); } };
 // ---------- sinkron (Firebase yang sama dengan aplikasi matematika, kode keluarga yang sama) ----------
 let SY = null;
 const SYNC = { st: "", err: "", unsub: null, waktu: 0 };
 const tsOf = x => x ? (x.t || Date.parse(x.d || "") || 0) : -1;
 const kunci = x => String(x.t || Date.parse(x.d || "") || 0);
-async function modul() { if (!SY) SY = await import("./sync.js?v=20261226e"); return SY; }
+async function modul() { if (!SY) SY = await import("./sync.js?v=20261226f"); return SY; }
 function keAwan() {
   const peta = a => Object.fromEntries(a.filter(Boolean).map(x => [kunci(x), x]));
   const d = { updated: Date.now(), marks: S.marks, grade: S.grade, days: S.days, quiz: peta(S.quiz.slice(-200)), tests: peta(S.tests.slice(-300)), rec: S.rec };
@@ -60,7 +63,7 @@ function gabung(r) {
   per(S.marks, r.marks); per(S.grade, r.grade); per(S.rec, normRec(r.rec));
   for (const [d, v] of Object.entries(r.days || {})) {
     const L = (S.days[d] ||= { steps: {} }); L.steps ||= {};
-    for (const [k, w] of Object.entries(v.steps || {})) if (!L.steps[k]) { L.steps[k] = w; ubah = true; }
+    for (const [k, w] of Object.entries(v.steps || {})) if ((w || 0) > (L.steps[k] || 0)) { L.steps[k] = w; ubah = true; }
     for (const f of ["dg", "mj"]) for (const x of v[f] || []) { L[f] ||= []; if (!L[f].includes(x)) { L[f].push(x); ubah = true; } }
   }
   const satukan = (arr, rem) => { const ada = new Set(arr.map(kunci)); let tambah = false; for (const [k, v] of Object.entries(rem || {})) if (!ada.has(k)) { arr.push(v); tambah = true; } if (tambah) { arr.sort((a, b) => tsOf(a) - tsOf(b)); ubah = true; } };
@@ -151,7 +154,7 @@ function progres(d = hari()) {
 }
 function cekLangkah() {
   const p = progres(), D = hariIni(); let baru = false;
-  const set = (k, ok) => { if (ok && !D.steps[k]) { D.steps[k] = Date.now(); baru = true; } };
+  const set = (k, ok) => { if (ok && !sudah(D.steps, k)) { D.steps[k] = Date.now(); baru = true; } };
   if (p.list.length) { set("dengar", p.dengar >= p.n); set("murojaah", p.muro >= p.n); set("kuis", p.kuis > 0); if (p.adaTajwid) set("tajwid", p.tajwid > 0); set("rekam", p.rekam >= p.list.length); }
   set("sim", p.sim > 0);
   if (baru) { simpan(); toast("✅ Satu tugas selesai, MasyaAllah!"); }
@@ -235,7 +238,7 @@ function vNama() {
 
 function vHome() {
   const d = hari(), j = jadwalHari(d), dd = S.days[d]?.steps || {}, p = progres(d);
-  const stp = (k, ikon, judul, act, ket) => `<button class="${dd[k] ? "ok" : "w"}" style="width:100%;text-align:left" data-act="${act}">${dd[k] ? "✅" : ikon} ${judul}${ket ? `<br><small class="mut" style="font-weight:400">${ket}</small>` : ""}</button>`;
+  const stp = (k, ikon, judul, act, ket) => `<button class="${sudah(dd, k) ? "ok" : "w"}" style="width:100%;text-align:left" data-act="${act}">${sudah(dd, k) ? "✅" : ikon} ${judul}${ket ? `<br><small class="mut" style="font-weight:400">${ket}</small>` : ""}</button>`;
   let isi = "";
   if (j && j.s.length) {
     const sur = j.s.map(nm).join(", ");
@@ -248,7 +251,7 @@ function vHome() {
       ${stp("kuis", "🧩", "3. Kuis sambung ayat", "hKuis", p.kuis ? `Selesai ${p.kuis} kali${skor(p.kuisAkhir)}` : "Kerjakan 10 soal sampai habis")}
       ${m ? stp("tajwid", "🎨", "4. Tajwid hari ini", "hTajwid", p.tajwid ? `Kuis tajwid selesai${skor(p.tajwidAkhir)}` : `${esc(m.j)}: baca materinya, lalu kerjakan 8 soal sampai habis`) : ""}
       ${stp("rekam", "🎙️", `${m ? 5 : 4}. Rekam setoran`, "hRekam", `${p.rekam} dari ${p.list.length} surat sudah direkam hari ini`)}
-      ${Object.keys(dd).filter(k => k !== "sim").length >= (m ? 5 : 4) ? `<p class="ok-t"><b>MasyaAllah, semua tugas hari ini selesai!</b></p>` : ""}</div>`;
+      ${Object.keys(dd).filter(k => k !== "sim" && sudah(dd, k)).length >= (m ? 5 : 4) ? `<p class="ok-t"><b>MasyaAllah, semua tugas hari ini selesai!</b></p>` : ""}</div>`;
   } else if (j && j.sim) {
     isi = `<div class="card"><h2>Hari ini</h2><p>${esc(j.ket)}</p>${stp("sim", "🎯", "Simulasi ujian", "goSim", p.sim ? `Selesai ${p.sim} kali, terakhir ${p.simAkhir.ok}/${p.simAkhir.n} lancar` : "Kerjakan 10 bagian sampai habis")}<button class="g" data-act="goLemah">Ulang ayat bertanda</button></div>`;
   } else if (j) {
@@ -534,16 +537,16 @@ function vPKemajuan() {
   let hariIniHtml;
   if (p.list.length) {
     hariIniHtml = `<p><b>${esc(p.list.map(nm).join(", "))}</b> <span class="mut">(${p.n} ayat)</span>${p.adaTajwid ? `<br>Tajwid: ${esc(MATERI[p.j.t].j)}` : ""}</p><table>
-      ${baris("Dengarkan semua ayat", p.dengar, p.n, dd.dengar)}
-      ${baris("Murojaah tutup ayat", p.muro, p.n, dd.murojaah)}
-      ${baris("Kuis sambung ayat", 0, 0, dd.kuis, p.kuis ? `selesai, skor ${skor(p.kuisAkhir)}` : "belum")}
-      ${p.adaTajwid ? baris("Kuis tajwid", 0, 0, dd.tajwid, p.tajwid ? `selesai, skor ${skor(p.tajwidAkhir)}` : "belum") : ""}
-      ${baris("Rekam setoran", p.rekam, p.list.length, dd.rekam, `${p.rekam}/${p.list.length} surat`)}</table>`;
-  } else hariIniHtml = `<p>${esc(p.j?.ket || "Tidak ada jatah khusus hari ini.")}</p>${p.j?.sim ? `<table>${baris("Simulasi ujian", 0, 0, dd.sim, p.sim ? `selesai, ${skor(p.simAkhir)} lancar` : "belum")}</table>` : ""}`;
+      ${baris("Dengarkan semua ayat", p.dengar, p.n, sudah(dd, "dengar"))}
+      ${baris("Murojaah tutup ayat", p.muro, p.n, sudah(dd, "murojaah"))}
+      ${baris("Kuis sambung ayat", 0, 0, sudah(dd, "kuis"), p.kuis ? `selesai, skor ${skor(p.kuisAkhir)}` : "belum")}
+      ${p.adaTajwid ? baris("Kuis tajwid", 0, 0, sudah(dd, "tajwid"), p.tajwid ? `selesai, skor ${skor(p.tajwidAkhir)}` : "belum") : ""}
+      ${baris("Rekam setoran", p.rekam, p.list.length, sudah(dd, "rekam"), `${p.rekam}/${p.list.length} surat`)}</table>`;
+  } else hariIniHtml = `<p>${esc(p.j?.ket || "Tidak ada jatah khusus hari ini.")}</p>${p.j?.sim ? `<table>${baris("Simulasi ujian", 0, 0, sudah(dd, "sim"), p.sim ? `selesai, ${skor(p.simAkhir)} lancar` : "belum")}</table>` : ""}`;
   // 7 hari terakhir
   const hr = []; for (let i = 0; i < 7; i++) { const t = new Date(); t.setDate(t.getDate() - i); hr.push(hari(t)); }
   const wajib = dk => { const pj = progres(dk); return pj.list.length ? (pj.adaTajwid ? 5 : 4) : pj.j?.sim ? 1 : 0; };
-  const minggu = hr.map(dk => { const w = wajib(dk), sel = Object.keys(S.days[dk]?.steps || {}).filter(k => w === 1 ? k === "sim" : k !== "sim").length, j2 = jadwalHari(dk);
+  const minggu = hr.map(dk => { const w = wajib(dk), sel = Object.keys(S.days[dk]?.steps || {}).filter(k => sudah(S.days[dk].steps, k) && (w === 1 ? k === "sim" : k !== "sim")).length, j2 = jadwalHari(dk);
     return `<tr><td>${esc(tglTeks(dk).replace(/ \d{4}$/, ""))}</td><td>${esc(j2 && j2.s.length ? j2.s.map(nm).join(", ") : j2?.sim ? "Simulasi" : "–")}</td><td>${w ? `${Math.min(sel, w)}/${w}` : "–"}</td></tr>`; }).join("");
   // kuis dan simulasi
   const ringkas = Object.entries(JENIS).map(([k, label]) => {

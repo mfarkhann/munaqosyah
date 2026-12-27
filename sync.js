@@ -5,7 +5,7 @@ import { getAuth, onAuthStateChanged, signInAnonymously } from "https://www.gsta
 import {
   initializeFirestore, memoryLocalCache, doc, getDoc, getDocs, setDoc, collection, onSnapshot
 } from "https://www.gstatic.com/firebasejs/12.19.0/firebase-firestore.js";
-import { firebaseConfig } from "./firebase-config.js?v=20261226g";
+import { firebaseConfig } from "./firebase-config.js?v=20261228a";
 
 const app = initializeApp(firebaseConfig, "munaqosyah");
 const auth = getAuth(app);

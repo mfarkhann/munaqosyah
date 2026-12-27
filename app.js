@@ -1,5 +1,5 @@
-import { NAMA, AYAT, TAJ } from "./data.js?v=20261226g";
-import { JADWAL, MATERI } from "./jadwal.js?v=20261226g";
+import { NAMA, AYAT, TAJ } from "./data.js?v=20261228a";
+import { JADWAL, MATERI } from "./jadwal.js?v=20261228a";
 
 // ---------- dasar ----------
 const $ = document.getElementById("app");
@@ -49,7 +49,7 @@ let SY = null;
 const SYNC = { st: "", err: "", unsub: null, waktu: 0 };
 const tsOf = x => x ? (x.t || Date.parse(x.d || "") || 0) : -1;
 const kunci = x => String(x.t || Date.parse(x.d || "") || 0);
-async function modul() { if (!SY) SY = await import("./sync.js?v=20261226g"); return SY; }
+async function modul() { if (!SY) SY = await import("./sync.js?v=20261228a"); return SY; }
 function keAwan() {
   const peta = a => Object.fromEntries(a.filter(Boolean).map(x => [kunci(x), x]));
   const d = { updated: Date.now(), marks: S.marks, grade: S.grade, days: S.days, quiz: peta(S.quiz.slice(-200)), tests: peta(S.tests.slice(-300)), rec: S.rec };
@@ -304,6 +304,67 @@ function jadwalHari(d = hari()) {
   return null;
 }
 
+// ---------- poin (dihitung dari data latihan, jadi sama di HP anak dan HP orang tua) ----------
+// Sehari penuh sekitar 160 sampai 190 poin: dengar 40, murojaah 40, kuis 30, tajwid 26, rekam 20, bonus semua selesai 30, ditambah latihan lain sampai 40.
+const POIN_LABEL = { dengar: "Dengarkan", murojaah: "Murojaah", kuis: "Kuis sambung ayat", tajwid: "Kuis tajwid", rekam: "Rekam setoran", sim: "Simulasi ujian", bonus: "Bonus semua tugas selesai", latihan: "Latihan tambahan" };
+const POIN_MAKS = { dengar: 40, murojaah: 40, kuis: 30, tajwid: 26, rekam: 20, sim: 70, bonus: 30, latihan: 40 };
+function poinRinci(d) {
+  const p = progres(d), D = S.days[d] || {}, Q = S.quiz.filter(x => x.d === d && x.selesai !== false), r = {};
+  const terbaik = k => Q.filter(x => jenisKuis(x) === k).reduce((m, x) => Math.max(m, x.n ? x.ok / x.n : 0), -1);
+  const simTerbaik = Q.filter(x => jenisKuis(x) === "sim").reduce((m, x) => Math.max(m, x.ok || 0), -1);
+  if (p.list.length) {
+    r.dengar = Math.round(40 * p.dengar / p.n);
+    r.murojaah = Math.round(40 * p.muro / p.n);
+    const k = terbaik("harian"); r.kuis = k < 0 ? 0 : 10 + Math.round(20 * k);
+    if (p.adaTajwid) { const t = terbaik("tajwid"); r.tajwid = t < 0 ? 0 : 10 + Math.round(16 * t); }
+    r.rekam = Math.round(20 * p.rekam / p.list.length);
+    const wajib = ["dengar", "murojaah", "kuis", ...(p.adaTajwid ? ["tajwid"] : []), "rekam"];
+    r.bonus = wajib.every(x => sudah(D.steps, x)) ? 30 : 0;
+  } else if (p.j && p.j.sim) {
+    r.sim = simTerbaik < 0 ? 0 : 10 + 6 * simTerbaik;
+    r.bonus = sudah(D.steps, "sim") ? 30 : 0;
+  }
+  // Latihan tambahan: simulasi (di hari biasa) dan kuis juz 30 atau per surat, paling banyak 40 poin sehari.
+  const lain = Q.filter(x => ["juz30", "surat", "tajwidSurat"].includes(jenisKuis(x))).reduce((s, x) => s + (x.ok || 0), 0);
+  r.latihan = Math.min(40, lain + (p.j && p.j.sim && !p.list.length ? 0 : simTerbaik < 0 ? 0 : 10 + 3 * simTerbaik));
+  return r;
+}
+const poinHari = d => Object.values(poinRinci(d)).reduce((a, b) => a + (b || 0), 0);
+function senin(w) { const d = new Date(hari() + "T00:00:00"); d.setDate(d.getDate() - ((d.getDay() + 6) % 7) - 7 * w); return d; }
+function hariMinggu(w) { const a = senin(w); return [...Array(7)].map((_, i) => { const x = new Date(a); x.setDate(a.getDate() + i); return x; }); }
+const poinMinggu = w => hariMinggu(w).reduce((s, x) => s + poinHari(hari(x)), 0);
+const angka = n => n.toLocaleString("id-ID");
+const tglPendek = x => `${x.getDate()} ${BULAN[x.getMonth()]}`;
+function bandingMinggu() {
+  const a = poinMinggu(0), b = poinMinggu(1); let t;
+  if (!a && !b) t = "Ayo kumpulkan poin pertama minggu ini!";
+  else if (a > b) t = b ? `Naik ${angka(a - b)} poin dari minggu lalu. MasyaAllah! 🚀` : `Minggu lalu belum ada poin, minggu ini sudah ${angka(a)}. Hebat!`;
+  else if (a === b) t = "Sudah sama dengan minggu lalu. Sedikit lagi lewat! 💪";
+  else t = `Kurang ${angka(b - a)} poin lagi untuk menyamai minggu lalu. Ayo! 💪`;
+  return { a, b, t };
+}
+function grafikMingguIni() {
+  const ini = hariMinggu(0).map(x => ({ x, p: poinHari(hari(x)) })), mx = Math.max(1, ...ini.map(y => y.p));
+  return `<div class="wk">${ini.map(y => `<div class="wd${hari(y.x) === hari() ? " on" : ""}"><span class="wv">${y.p || ""}</span><i style="height:${y.p ? Math.max(6, Math.round(y.p / mx * 48)) : 2}px;${y.p ? "" : "opacity:.25"}"></i><small>${HARI[y.x.getDay()].slice(0, 3)}</small></div>`).join("")}</div>`;
+}
+function kartuPoinAnak() {
+  const m = bandingMinggu();
+  return `<div class="card poin"><div class="statbaris"><div class="stat"><b>⭐ ${angka(poinHari(hari()))}</b><span>poin hari ini</span></div><div class="stat"><b>📆 ${angka(m.a)}</b><span>poin minggu ini</span></div><div class="stat"><b>${angka(m.b)}</b><span>minggu lalu</span></div></div>
+  <small class="mut">${esc(m.t)}</small>${grafikMingguIni()}</div>`;
+}
+function kartuPoinOrtu() {
+  const r = poinRinci(hari()), N = 8, ws = [...Array(N)].map((_, w) => ({ w, p: poinMinggu(w), a: senin(w) })), mx = Math.max(1, ...ws.map(x => x.p));
+  const rentang = a => { const b = new Date(a); b.setDate(a.getDate() + 6); return `${tglPendek(a)} – ${tglPendek(b)}`; };
+  const rinci = Object.entries(r).filter(([k, v]) => v || k !== "latihan").map(([k, v]) => `<tr><td>${esc(POIN_LABEL[k])}</td><td>${v}/${POIN_MAKS[k]}</td></tr>`).join("");
+  const m = bandingMinggu();
+  return `<div class="card poin"><h2>⭐ Poin</h2><div class="statbaris"><div class="stat"><b>${angka(poinHari(hari()))}</b><span>hari ini</span></div><div class="stat"><b>${angka(m.a)}</b><span>minggu ini</span></div><div class="stat"><b>${angka(m.b)}</b><span>minggu lalu</span></div></div>
+  <div class="hd">Poin minggu ini · Senin sampai Minggu</div>${grafikMingguIni()}
+  <div class="hd">Rincian poin hari ini</div><table>${rinci}</table>
+  <div class="hd">Poin per minggu · ${N} minggu terakhir</div>
+  ${ws.map(x => `<div class="pw"><span>${x.w === 0 ? "Minggu ini" : x.w === 1 ? "Minggu lalu" : esc(rentang(x.a))}</span><div class="bar"><i style="width:${Math.round(x.p / mx * 100)}%"></i></div><small>${angka(x.p)}</small></div>`).join("")}
+  <p class="mut"><small>Sehari penuh sekitar 160 sampai 190 poin. Poin kuis memakai skor terbaik hari itu, jadi mengulang kuis bisa menaikkan poin.</small></p></div>`;
+}
+
 // ---------- layar ----------
 function vNama() {
   return `<h1>Assalamu'alaikum!</h1><div class="card"><p>Siapa nama panggilanmu?</p>
@@ -314,8 +375,8 @@ function vNama() {
 }
 
 function vHome() {
-  const d = hari(), j = jadwalHari(d), dd = S.days[d]?.steps || {}, p = progres(d);
-  const stp = (k, ikon, judul, act, ket) => `<button class="${sudah(dd, k) ? "ok" : "w"}" style="width:100%;text-align:left" data-act="${act}">${sudah(dd, k) ? "✅" : ikon} ${judul}${ket ? `<br><small class="mut" style="font-weight:400">${ket}</small>` : ""}</button>`;
+  const d = hari(), j = jadwalHari(d), dd = S.days[d]?.steps || {}, p = progres(d), pr = poinRinci(d);
+  const stp = (k, ikon, judul, act, ket) => `<button class="${sudah(dd, k) ? "ok" : "w"}" style="width:100%;text-align:left" data-act="${act}">${sudah(dd, k) ? "✅" : ikon} ${judul}${ket ? `<br><small class="mut" style="font-weight:400">${ket}${pr[k] !== undefined ? ` · ⭐ ${pr[k]}/${POIN_MAKS[k]} poin` : ""}</small>` : ""}</button>`;
   let isi = "";
   if (j && j.s.length) {
     const sur = j.s.map(nm).join(", ");
@@ -328,7 +389,7 @@ function vHome() {
       ${stp("kuis", "🧩", "3. Kuis sambung ayat", "hKuis", p.kuis ? `Selesai ${p.kuis} kali${skor(p.kuisAkhir)}` : "Kerjakan 10 soal sampai habis")}
       ${m ? stp("tajwid", "🎨", "4. Tajwid hari ini", "hTajwid", p.tajwid ? `Kuis tajwid selesai${skor(p.tajwidAkhir)}` : `${esc(m.j)}: baca materinya, lalu kerjakan 8 soal sampai habis`) : ""}
       ${stp("rekam", "🎙️", `${m ? 5 : 4}. Rekam setoran`, "hRekam", `${p.rekam} dari ${p.list.length} surat sudah direkam hari ini`)}
-      ${Object.keys(dd).filter(k => k !== "sim" && sudah(dd, k)).length >= (m ? 5 : 4) ? `<p class="ok-t"><b>MasyaAllah, semua tugas hari ini selesai!</b></p>` : ""}</div>`;
+      ${Object.keys(dd).filter(k => k !== "sim" && sudah(dd, k)).length >= (m ? 5 : 4) ? `<p class="ok-t"><b>MasyaAllah, semua tugas hari ini selesai! Bonus 30 poin ⭐</b></p>` : ""}</div>`;
   } else if (j && j.sim) {
     isi = `<div class="card"><h2>Hari ini</h2><p>${esc(j.ket)}</p>${stp("sim", "🎯", "Simulasi ujian", "goSim", p.sim ? `Selesai ${p.sim} kali, terakhir ${p.simAkhir.ok}/${p.simAkhir.n} lancar` : "Kerjakan 10 bagian sampai habis")}<button class="g" data-act="goLemah">Ulang ayat bertanda</button></div>`;
   } else if (j) {
@@ -338,7 +399,7 @@ function vHome() {
   }
   const lemah = ayatLemah().length;
   return `<div class="top"><h1>Hai, ${esc(S.name)} 🌙</h1><span class="badge">🔥 ${streak()} hari</span></div>
-  <p class="mut">${tglTeks(d)}${hitungMundur(d)}</p>${isi}
+  <p class="mut">${tglTeks(d)}${hitungMundur(d)}</p>${kartuPoinAnak()}${isi}
   <div class="card"><div class="row"><button class="g" data-act="goSim">🎯 Simulasi ujian</button><button class="g" data-act="goLemah">📌 Ayat bertanda (${lemah})</button><button class="g" data-act="goKuisBebas">🧩 Kuis juz 30</button></div></div>`;
 }
 function hitungMundur(d) {
@@ -631,7 +692,7 @@ function vPKemajuan() {
   const hr = []; for (let i = 0; i < 7; i++) { const t = new Date(); t.setDate(t.getDate() - i); hr.push(hari(t)); }
   const wajib = dk => { const pj = progres(dk); return pj.list.length ? (pj.adaTajwid ? 5 : 4) : pj.j?.sim ? 1 : 0; };
   const minggu = hr.map(dk => { const w = wajib(dk), sel = Object.keys(S.days[dk]?.steps || {}).filter(k => sudah(S.days[dk].steps, k) && (w === 1 ? k === "sim" : k !== "sim")).length, j2 = jadwalHari(dk);
-    return `<tr><td>${esc(tglTeks(dk).replace(/ \d{4}$/, ""))}</td><td>${esc(j2 && j2.s.length ? j2.s.map(nm).join(", ") : j2?.sim ? "Simulasi" : "–")}</td><td>${w ? `${Math.min(sel, w)}/${w}` : "–"}</td></tr>`; }).join("");
+    return `<tr><td>${esc(tglTeks(dk).replace(/ \d{4}$/, ""))}</td><td>${esc(j2 && j2.s.length ? j2.s.map(nm).join(", ") : j2?.sim ? "Simulasi" : "–")}</td><td>${w ? `${Math.min(sel, w)}/${w}` : "–"}</td><td>${angka(poinHari(dk))}</td></tr>`; }).join("");
   // kuis dan simulasi
   const ringkas = Object.entries(JENIS).map(([k, label]) => {
     const L = S.quiz.filter(x => jenisKuis(x) === k); if (!L.length) return "";
@@ -646,7 +707,8 @@ function vPKemajuan() {
   const L = ayatLemah();
   return `<h1>Kemajuan ${esc(S.name || "anak")}</h1><p class="mut"><small>${st}</small></p>
   <div class="card"><h2>Hari ini, ${esc(tglTeks(d))}</h2>${hariIniHtml}</div>
-  <div class="card"><h2>7 hari terakhir</h2><p class="mut"><small>Hari berturut-turut: ${streak()}</small></p><table><tr><th>Tanggal</th><th>Jatah</th><th>Tugas selesai</th></tr>${minggu}</table></div>
+  <div class="card"><h2>7 hari terakhir</h2><p class="mut"><small>Hari berturut-turut: ${streak()}</small></p><table><tr><th>Tanggal</th><th>Jatah</th><th>Tugas selesai</th><th>Poin</th></tr>${minggu}</table></div>
+  ${kartuPoinOrtu()}
   <div class="card"><h2>Kuis dan simulasi</h2>${ringkas ? `<div style="overflow-x:auto"><table><tr><th>Jenis</th><th>Dicoba</th><th>Terakhir</th><th>Terbaik</th></tr>${ringkas}</table></div><h3>Riwayat percobaan</h3>${riwayat}` : `<p class="mut">Belum ada kuis atau simulasi.</p>`}</div>
   <div class="card"><h2>Ayat yang masih bertanda (${L.length})</h2>${L.length ? `<p><small>${esc(L.slice(0, 30).map(([s2, a]) => `${nm(s2)} ${a}`).join(", "))}${L.length > 30 ? ", …" : ""}</small></p>` : `<p class="ok-t">Tidak ada.</p>`}</div>`;
 }

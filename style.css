@@ -52,3 +52,9 @@ table{border-collapse:collapse;width:100%;font-size:.9rem}td,th{padding:5px 4px;
 button.ok .mut{color:#e8f6ee!important}
 .opt:disabled{opacity:1}
 .tj-lam_shamsiyyah{color:#00838f}
+
+.statbaris{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin-bottom:6px}
+.statbaris .stat{background:#f3efe2;border-radius:12px;padding:8px 10px}.statbaris .stat b{display:block;font-size:20px;line-height:1.2;font-variant-numeric:tabular-nums}.statbaris .stat span{color:var(--mut,#777);font-size:13px}
+.wk{display:flex;gap:6px;align-items:flex-end;height:86px;margin:10px 0 4px}.wd{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:flex-end;gap:2px}.wd i{display:block;width:100%;max-width:30px;border-radius:5px 5px 2px 2px;background:var(--pri)}.wd small{font-size:11px;color:var(--mut,#777)}.wd.on small{font-weight:800;color:var(--pri)}.wv{font-size:11px;font-variant-numeric:tabular-nums}
+.poin .hd{font-weight:700;margin:12px 0 4px;font-size:14px}.pw{display:grid;grid-template-columns:110px 1fr 52px;gap:8px;align-items:center;margin:4px 0;font-size:13px}.pw small{text-align:right;font-variant-numeric:tabular-nums}
+@media (prefers-color-scheme:dark){.statbaris .stat{background:#2a312d}}

@@ -2,9 +2,9 @@
 // hanya membaca rekaman, menilai di HP ini, dan menampilkan hasil.
 import { AYAT, NAMA } from "../data.js?v=20261228a";
 import { logMel } from "./mel.js?v=20261229a";
-import { nilaiSurat, dekodeCTC, hurufTeks, AMBANG } from "./nilai.js?v=20261229f";
+import { nilaiSurat, dekodeCTC, hurufTeks, AMBANG } from "./nilai.js?v=20261229g";
 
-const VERSI = "uji-20261229f";
+const VERSI = "uji-20261229g";
 const ORT_URL = "https://cdn.jsdelivr.net/npm/onnxruntime-web@1.31.1/dist/";
 const MODEL_B = "https://huggingface.co/HisnLabs/tajweed-v2/resolve/main/onnx/model-int8.onnx";
 const SIMBOL_B = ["ء","ب","ت","ث","ج","ح","خ","د","ذ","ر","ز","س","ش","ص","ض","ط","ظ","ع","غ","ف","ق","ك","ل","م","ن","ه","و","ي","ا","ۦ","ۥ","َ","ُ","ِ","۪","ـ","ٲ","ڇ","ں","۾","ۜ","ؙ"];
@@ -21,7 +21,7 @@ const det = x => x == null ? "–" : `${Math.floor(x / 60)}:${String(Math.floor(
 
 let S = {}; try { S = JSON.parse(localStorage.getItem("mq.v1")) || {}; } catch (e) { S = {}; }
 const REC = Object.entries(S.rec || {}).map(([id, r]) => ({ id, ...r })).sort((a, b) => b.t - a.t);
-const U = { pilih: { sBerkas: 78, sQari: 112, lewati: 0, rek: "" }, model: "b", hasil: null, asli: new Set(), audioUrl: null, info: null, sibuk: false };
+const U = { pilih: { sBerkas: 78, sQari: 112, lewati: 0, rek: "", sRekam: 112, ujiRek: "" }, sebagian: false, rekam: null, ujiList: [], model: "b", hasil: null, asli: new Set(), audioUrl: null, info: null, sibuk: false };
 
 // ---------- rekaman di HP ini ----------
 const idb = new Promise(res => { try { const r = indexedDB.open("mq-rekaman", 1); r.onupgradeneeded = () => r.result.createObjectStore("rec"); r.onsuccess = () => res(r.result); r.onerror = () => res(null); } catch (e) { res(null); } });
@@ -34,6 +34,34 @@ async function blobRekaman(r) {
     return m.ambilRekaman(S.sync.fid, r.lg ? `${S.sync.kid}_${r.s}` : `${S.sync.kid}_${r.s}_${r.t}`, r.n, r.type);
   }
   throw new Error("Berkas rekaman tidak ada di HP ini dan belum terkirim ke Firebase.");
+}
+
+// ---------- rekaman uji coba (disimpan terpisah dari rekaman aplikasi) ----------
+const idbUji = new Promise(res => { try { const r = indexedDB.open("mq-uji", 1); r.onupgradeneeded = () => r.result.createObjectStore("rec"); r.onsuccess = () => res(r.result); r.onerror = () => res(null); } catch (e) { res(null); } });
+async function ujiPut(k, v) { const db = await idbUji; if (!db) throw new Error("Penyimpanan HP tidak bisa dipakai"); return new Promise((ok, no) => { const t = db.transaction("rec", "readwrite"); t.objectStore("rec").put(v, k); t.oncomplete = ok; t.onerror = () => no(t.error); }); }
+async function ujiGet(k) { const db = await idbUji; if (!db) return null; return new Promise(ok => { const q = db.transaction("rec").objectStore("rec").get(k); q.onsuccess = () => ok(q.result || null); q.onerror = () => ok(null); }); }
+async function ujiDel(k) { const db = await idbUji; if (!db) return; return new Promise(ok => { const t = db.transaction("rec", "readwrite"); t.objectStore("rec").delete(k); t.oncomplete = ok; t.onerror = ok; }); }
+async function ujiMuat() {
+  const db = await idbUji; if (!db) return;
+  const all = await new Promise(ok => { const out = [], q = db.transaction("rec").objectStore("rec").openCursor(); q.onsuccess = () => { const c = q.result; if (!c) return ok(out); out.push({ id: c.key, s: c.value.s, t: c.value.t }); c.continue(); }; q.onerror = () => ok(out); });
+  U.ujiList = all.sort((a, b) => b.t - a.t);
+}
+async function mulaiRekam(s) {
+  if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === "undefined") return status("HP ini tidak bisa merekam dari halaman web.");
+  let stream; try { stream = await navigator.mediaDevices.getUserMedia({ audio: true }); } catch (e) { return status("Izin mikrofon ditolak. Izinkan mikrofon untuk halaman ini, lalu coba lagi."); }
+  let mr; try { mr = new MediaRecorder(stream, { audioBitsPerSecond: 32000 }); } catch (e) { mr = new MediaRecorder(stream); }
+  const parts = [];
+  mr.ondataavailable = e => e.data.size && parts.push(e.data);
+  mr.onstop = async () => {
+    stream.getTracks().forEach(t => t.stop()); clearInterval(U.rekam?.iv);
+    const blob = new Blob(parts, { type: mr.mimeType || "audio/webm" }), t = Date.now(), id = `${s}:${t}`;
+    U.rekam = null;
+    try { await ujiPut(id, { s, t, blob, type: blob.type }); await ujiMuat(); U.pilih.ujiRek = id; } catch (e) { status("Rekaman tidak tersimpan, tetapi tetap dinilai."); }
+    nilai({ jenis: "blob", blob, s, label: `Rekaman baru ${namaS(s)}, ${new Date(t).toLocaleTimeString("id-ID", { hour: "2-digit", minute: "2-digit" })}` });
+  };
+  U.rekam = { s, mr, t0: Date.now() };
+  U.rekam.iv = setInterval(() => { const b = $("[data-act='stopRekam']"); if (b && U.rekam) b.textContent = `⏹ Selesai (${Math.round((Date.now() - U.rekam.t0) / 1000)} dtk)`; }, 1000);
+  mr.start(); status("Sedang merekam. Bacalah dari ingatan dengan pelan dan tartil."); render();
 }
 
 // ---------- suara ----------
@@ -152,6 +180,8 @@ async function nilai(sumber) {
   try {
     let audio, s, label;
     if (sumber.jenis === "rek") { const r = REC.find(x => x.id === sumber.id); s = +r.s; label = `Rekaman ${namaS(s)}, ${r.d} ${new Date(r.t).toLocaleTimeString("id-ID", { hour: "2-digit", minute: "2-digit" })}`; status("Membuka rekaman…"); audio = await keMono16k(await blobRekaman(r)); }
+    else if (sumber.jenis === "blob") { s = sumber.s; label = sumber.label; status("Membuka rekaman…"); audio = await keMono16k(sumber.blob); }
+    else if (sumber.jenis === "uji") { const x = await ujiGet(sumber.id); if (!x) throw new Error("Rekaman uji tidak ditemukan"); s = +x.s; label = `Rekaman uji ${namaS(s)}, ${new Date(x.t).toLocaleString("id-ID", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })}`; status("Membuka rekaman…"); audio = await keMono16k(x.blob); }
     else if (sumber.jenis === "file") { s = sumber.s; label = `Berkas ${sumber.file.name}, ${namaS(s)}`; status("Membuka berkas…"); audio = await keMono16k(sumber.file); }
     else { s = sumber.s; label = `Suara qari Husary ${namaS(s)}${sumber.lewati ? `, ayat ${sumber.lewati} sengaja dilewati` : ""}`; audio = await suaraQari(s, sumber.lewati); }
     if (U.audioUrl) URL.revokeObjectURL(U.audioUrl);
@@ -160,9 +190,9 @@ async function nilai(sumber) {
     const d = U.model === "a" ? await dengarA(audio) : await dengarB(audio);
     const tNilai = performance.now();
     status("Menjajarkan dengan teks ayat…");
-    const h = nilaiSurat(AYAT[s], d.heard);
+    const h = nilaiSurat(AYAT[s], d.heard, { sebagian: U.sebagian });
     U.hasil = { ...h, s, label, model: U.model === "a" ? "Whisper Quran (Basira)" : "Tajweed v2 int8", durasi: audio.length / SR,
-      proses: (performance.now() - mulai) / 1000, dengar: (tNilai - tDengar) / 1000, mentah: d.mentah, nHuruf: d.heard.length };
+      sebagian: U.sebagian, proses: (performance.now() - mulai) / 1000, dengar: (tNilai - tDengar) / 1000, mentah: d.mentah, nHuruf: d.heard.length };
     status("");
   } catch (e) { console.error(e); status(`Gagal: ${e.message || e}`); }
   U.sibuk = false; render();
@@ -172,19 +202,19 @@ async function nilai(sumber) {
 function metrik() {
   const h = U.hasil; if (!h) return null;
   const kunci = k => `${k.a}:${k.k}`;
-  const mesin = new Set(h.kata.filter(k => k.status !== "benar").map(kunci));
+  const mesin = new Set(h.kata.filter(k => k.status !== "benar" && k.status !== "belum").map(kunci));
   const asli = U.asli;
   const tertangkap = [...asli].filter(k => mesin.has(k)).length;
   const salahTanda = [...mesin].filter(k => !asli.has(k)).length;
-  const benarAsli = h.kata.length - asli.size;
-  return { asli: asli.size, tertangkap, salahTanda, benarAsli, nKata: h.kata.length };
+  const nDinilai = h.kata.filter(k => k.status !== "belum").length, benarAsli = nDinilai - asli.size;
+  return { asli: asli.size, tertangkap, salahTanda, benarAsli, nKata: nDinilai };
 }
 function ringkas() {
   const h = U.hasil, m = metrik();
   return JSON.stringify({
     versi: VERSI, perangkat: navigator.userAgent, model: h.model, surat: h.s, durasiDetik: Math.round(h.durasi), prosesDetik: Math.round(h.proses * 10) / 10,
     dengarDetik: Math.round(h.dengar * 10) / 10, skor: h.skor, ayat: h.ayat.map(a => [a.a, a.skor, a.label, a.jeda]),
-    tandaMesin: h.kata.filter(k => k.status !== "benar" || k.tambah).map(k => [`${k.a}:${k.k + 1}`, k.status, k.skor, k.tambah || ""]),
+    sebagian: !!h.sebagian, tandaMesin: h.kata.filter(k => (k.status !== "benar" && k.status !== "belum") || k.tambah).map(k => [`${k.a}:${k.k + 1}`, k.status, k.skor, k.tambah || ""]),
     tandaOrtu: [...U.asli].map(k => { const [a, i] = k.split(":"); return `${a}:${+i + 1}`; }), metrik: m
   });
 }
@@ -206,9 +236,12 @@ function render() {
   </div>
   <div class="card">
     <h3>2. Pilih suara yang dinilai</h3>
+    <p><b>Rekam baru</b><br>${opsiSurat("sRekam")} ${U.rekam ? `<button class="rec ba" data-act="stopRekam">⏹ Selesai</button>` : `<button data-act="rekam"${U.sibuk ? " disabled" : ""}>🎙️ Mulai rekam</button>`}<br><small class="mut">Langsung dinilai setelah Selesai. Rekaman disimpan di halaman uji ini saja, tidak masuk ke aplikasi.</small></p>
+    ${U.ujiList.length ? `<p><b>Rekaman uji coba</b><br><select id="ujiRek">${U.ujiList.map(r => `<option value="${esc(r.id)}"${r.id === U.pilih.ujiRek ? " selected" : ""}>${esc(namaS(+r.s))} · ${new Date(r.t).toLocaleString("id-ID", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })}</option>`).join("")}</select> <button class="g" data-act="uji"${U.sibuk || U.rekam ? " disabled" : ""}>Nilai</button> <button class="w sm" data-act="hapusUji"${U.sibuk || U.rekam ? " disabled" : ""}>Hapus</button></p>` : ""}
     ${daftar ? `<p><b>Rekaman anak</b><br><select id="rek">${daftar}</select> <button data-act="rek"${U.sibuk ? " disabled" : ""}>Nilai rekaman</button></p>` : `<p class="mut"><small>Belum ada rekaman di HP ini. Buka halaman ini di HP anak atau HP orang tua yang sudah tersambung.</small></p>`}
     <p><b>Berkas suara</b><br><input type="file" id="berkas" accept="audio/*"> ${opsiSurat("sBerkas")} <button class="g" data-act="file"${U.sibuk ? " disabled" : ""}>Nilai berkas</button></p>
     <p><b>Suara qari (untuk cek alat)</b><br>${opsiSurat("sQari")} lewati ayat <input id="lewati" type="number" min="0" value="${+U.pilih.lewati || 0}" style="width:4.5em"> <button class="w" data-act="qari"${U.sibuk ? " disabled" : ""}>Nilai suara qari</button></p>
+    <p><label><input type="checkbox" id="sebagian"${U.sebagian ? " checked" : ""}> Rekaman hanya sebagian surat: ayat setelah bacaan berhenti tidak dinilai</label></p>
     <p class="prog" id="st">${esc(U.st || "")}</p>
   </div>
   ${h ? hasilHtml(h, m) : ""}`;
@@ -217,7 +250,7 @@ function hasilHtml(h, m) {
   const hit = l => h.ayat.filter(a => a.label === l).length;
   return `<div class="card">
     <h2>${esc(h.label)}</h2>
-    <p><span class="big">${h.skor}</span> / 100 · <span class="lb-lancar">${hit("lancar")} lancar</span> · <span class="lb-tersendat">${hit("tersendat")} tersendat</span> · <span class="lb-lupa">${hit("lupa")} lupa</span></p>
+    <p><span class="big">${h.skor}</span> / 100 · <span class="lb-lancar">${hit("lancar")} lancar</span> · <span class="lb-tersendat">${hit("tersendat")} tersendat</span> · <span class="lb-lupa">${hit("lupa")} lupa</span>${hit("belum") ? ` · <span class="mut">${hit("belum")} belum dibaca</span>` : ""}</p>
     <p class="mut"><small>${esc(h.model)} · suara ${det(h.durasi)} · selesai dinilai dalam ${h.proses.toFixed(1)} detik (mendengarkan ${h.dengar.toFixed(1)} detik)</small></p>
     <audio id="aud" controls src="${U.audioUrl}" style="width:100%"></audio>
     <p class="legend"><span>Kata biasa = benar</span><span style="background:#fff0c7">ragu</span><span style="background:#fbd9d4">salah</span><span style="background:#fbd9d4;text-decoration:line-through">terlewat</span><span>↻ mengulang</span><span>+ tambahan</span></p>
@@ -234,16 +267,21 @@ function hasilHtml(h, m) {
 }
 function ayatHtml(h, a) {
   const ks = h.kata.filter(k => k.a === a.a);
-  const kata = ks.map(k => `<span class="w ${k.status === "benar" ? "" : k.status}${U.asli.has(`${k.a}:${k.k}`) ? " asli" : ""}" data-act="tanda" data-k="${k.a}:${k.k}" title="${k.status} ${k.skor}">${esc(k.teks)}${k.tambah ? `<sup>${k.tambah === "ulang" ? "↻" : "+"}</sup>` : ""}</span>`).join(" ");
+  const kata = ks.map(k => `<span class="w ${k.status === "benar" ? "" : k.status === "belum" ? "mut" : k.status}${U.asli.has(`${k.a}:${k.k}`) ? " asli" : ""}" data-act="tanda" data-k="${k.a}:${k.k}" title="${k.status} ${k.skor}">${esc(k.teks)}${k.tambah ? `<sup>${k.tambah === "ulang" ? "↻" : "+"}</sup>` : ""}</span>`).join(" ");
+  if (a.label === "belum") return `<div class="ay"><div class="ayh"><span><b>Ayat ${a.a}</b> · <span class="mut">belum dibaca, tidak dinilai</span></span></div><div class="ar mut">${ks.map(k => esc(k.teks)).join(" ")}</div></div>`;
   return `<div class="ay"><div class="ayh"><span><b>Ayat ${a.a}</b> · <span class="lb-${a.label}">${a.label}</span> · ${a.skor}${a.jeda > AMBANG.jeda ? ` · jeda ${a.jeda} dtk` : ""}</span>${a.t != null ? `<button class="sm w" data-act="putar" data-t="${a.t}">▶ ${det(a.t)}</button>` : ""}</div>
     <div class="ar">${kata}</div></div>`;
 }
 
-document.addEventListener("change", e => { if (e.target.name === "mdl") U.model = e.target.value; else if (e.target.id in U.pilih) U.pilih[e.target.id] = e.target.value; });
+document.addEventListener("change", e => { if (e.target.name === "mdl") U.model = e.target.value; else if (e.target.id === "sebagian") U.sebagian = e.target.checked; else if (e.target.id in U.pilih) U.pilih[e.target.id] = e.target.value; });
 document.addEventListener("click", e => {
   const b = e.target.closest("[data-act]"); if (!b) return;
   const act = b.dataset.act;
   if (act === "rek") nilai({ jenis: "rek", id: $("#rek").value });
+  else if (act === "rekam") { U.hasil = null; mulaiRekam(+$("#sRekam").value); }
+  else if (act === "stopRekam") { if (U.rekam) U.rekam.mr.stop(); }
+  else if (act === "uji") nilai({ jenis: "uji", id: $("#ujiRek").value });
+  else if (act === "hapusUji") { const id = $("#ujiRek").value; if (confirm("Hapus rekaman uji ini dari HP ini?")) ujiDel(id).then(ujiMuat).then(render); }
   else if (act === "file") { const f = $("#berkas").files[0]; if (!f) return status("Pilih berkas suara dulu."); nilai({ jenis: "file", file: f, s: +$("#sBerkas").value }); }
   else if (act === "qari") nilai({ jenis: "qari", s: +$("#sQari").value, lewati: +$("#lewati").value || 0 });
   else if (act === "tanda") { const k = b.dataset.k; U.asli.has(k) ? U.asli.delete(k) : U.asli.add(k); const y = scrollY; render(); scrollTo(0, y); }
@@ -254,6 +292,7 @@ document.addEventListener("click", e => {
   }
 });
 render();
+ujiMuat().then(render);
 
 // Service worker aplikasi menyimpan halaman terakhir yang dibuka sebagai halaman utama untuk dipakai tanpa internet.
 // Supaya aplikasi anak tetap terbuka normal saat offline, salinan halaman utamanya dipulihkan.

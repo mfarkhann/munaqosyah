@@ -176,8 +176,14 @@ export function nilaiSurat(ayatList, heard, opsi = {}) {
     }
     return { a: k.a, k: k.k, teks: k.teks, skor: Math.round(skor * 100) / 100, status, t: s.t, akhir: s.akhir, tambah };
   });
+  // Rekaman sebagian: kata setelah kata terakhir yang terdengar dianggap belum dibaca, tidak dinilai.
+  if (A.sebagian) {
+    let akhir = -1; hasilKata.forEach((k, i) => { if (k.status === "benar" || k.status === "ragu") akhir = i; });
+    hasilKata.forEach((k, i) => { if (i > akhir) k.status = "belum"; });
+  }
   const ayat = ayatList.map((_, ai) => {
-    const ks = hasilKata.filter(k => k.a === ai + 1);
+    const semua = hasilKata.filter(k => k.a === ai + 1), ks = semua.filter(k => k.status !== "belum");
+    if (!ks.length) return { a: ai + 1, skor: null, label: "belum", benar: 0, ragu: 0, salah: 0, lewat: 0, jeda: 0, ulang: false, t: null };
     const benar = ks.filter(k => k.status === "benar").length, ragu = ks.filter(k => k.status === "ragu").length;
     const lewat = ks.filter(k => k.status === "lewat").length, salah = ks.filter(k => k.status === "salah").length;
     let jeda = 0;
@@ -189,7 +195,8 @@ export function nilaiSurat(ayatList, heard, opsi = {}) {
     const label = skorTegas < 60 || lewat >= 2 ? "lupa" : skor >= 95 && !lewat && jeda <= A.jeda && !ulang ? "lancar" : "tersendat";
     return { a: ai + 1, skor, label, benar, ragu, salah, lewat, jeda: Math.round(jeda * 10) / 10, ulang, t: ks.find(k => k.t != null)?.t ?? null };
   });
-  const skor = Math.round(ayat.reduce((s, x) => s + x.skor, 0) / Math.max(1, ayat.length));
+  const dinilai = ayat.filter(x => x.skor != null);
+  const skor = Math.round(dinilai.reduce((s, x) => s + x.skor, 0) / Math.max(1, dinilai.length));
   return { skor, ayat, kata: hasilKata };
 }
 

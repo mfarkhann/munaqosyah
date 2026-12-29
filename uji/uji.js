@@ -2,9 +2,9 @@
 // hanya membaca rekaman, menilai di HP ini, dan menampilkan hasil.
 import { AYAT, NAMA } from "../data.js?v=20261228a";
 import { logMel } from "./mel.js?v=20261229a";
-import { nilaiSurat, dekodeCTC, hurufTeks, AMBANG } from "./nilai.js?v=20261229i";
+import { nilaiSurat, dekodeCTC, hurufTeks, hurufDengar, cariAyatLain, AMBANG } from "./nilai.js?v=20261229j";
 
-const VERSI = "uji-20261229i";
+const VERSI = "uji-20261229j";
 const ORT_URL = "https://cdn.jsdelivr.net/npm/onnxruntime-web@1.31.1/dist/";
 const MODEL_B = "https://huggingface.co/HisnLabs/tajweed-v2/resolve/main/onnx/model-int8.onnx";
 const SIMBOL_B = ["ء","ب","ت","ث","ج","ح","خ","د","ذ","ر","ز","س","ش","ص","ض","ط","ظ","ع","غ","ف","ق","ك","ل","م","ن","ه","و","ي","ا","ۦ","ۥ","َ","ُ","ِ","۪","ـ","ٲ","ڇ","ں","۾","ۜ","ؙ"];
@@ -12,6 +12,11 @@ const TF_URL = "https://cdn.jsdelivr.net/npm/@huggingface/transformers@4.4.0";
 const MODEL_A = "iqbalaesthetic/Basira";
 const SURAT = Object.keys(AYAT).map(Number).sort((a, b) => a - b);
 const SR = 16000;
+// TajweedFormer V4 dari Quran Lab, dimuat lewat pemuat web resminya. Kunci dibuat dan ditempel sendiri oleh orang tua,
+// disimpan di HP ini saja (localStorage), dan hanya dipakai untuk membuka model Quran Lab.
+const QL_URLS = ["https://web.quranlab.ai/4/loader.js", "https://web2.quranlab.ai/4/loader.js", "https://web-b.tajweedformer.com/4/loader.js", "https://web-g.tajweedformer.com/4/loader.js", "https://web-a.tajweedformer.com/4/loader.js"];
+const KUNCI_QL = "uji.kunciQuranLab";
+const NAMA_MODEL = { a: "Whisper Quran (Basira)", b: "Tajweed v2 int8", c: "TajweedFormer V4 (Quran Lab)" };
 
 const $ = s => document.querySelector(s);
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -173,6 +178,75 @@ async function dengarA(audio) {
   return { heard: hurufTeks(teks), mentah: teks };
 }
 
+// ---------- model C: TajweedFormer V4 (Quran Lab) ----------
+const adaKunci = () => { try { return !!localStorage.getItem(KUNCI_QL); } catch (e) { return false; } };
+let qlApi = null, qlClient = null, qlModel = null;
+function muatQL() {
+  if (window.QuranLab?.api === 4) return Promise.resolve(window.QuranLab.v4);
+  return new Promise((ok, no) => {
+    let i = 0, selesai = false;
+    const coba = () => {
+      if (selesai) return;
+      if (i >= QL_URLS.length) { selesai = true; return no(new Error("Pemuat Quran Lab tidak bisa dimuat. Periksa internet, lalu coba lagi.")); }
+      const sc = document.createElement("script"), u = QL_URLS[i++];
+      let lanjut = false; const next = () => { if (!lanjut) { lanjut = true; coba(); } };
+      const tm = setTimeout(next, 8000);
+      sc.src = u; sc.async = true; sc.crossOrigin = "anonymous";
+      sc.onload = () => { clearTimeout(tm); if (window.QuranLab?.api === 4) { selesai = true; ok(window.QuranLab.v4); } else next(); };
+      sc.onerror = () => { clearTimeout(tm); sc.remove(); next(); };
+      document.head.appendChild(sc);
+    };
+    coba();
+  });
+}
+async function siapC() {
+  let key = null; try { key = localStorage.getItem(KUNCI_QL); } catch (e) {}
+  if (!key) throw new Error("Tempel dan simpan kunci Quran Lab dulu di bagian 1.");
+  if (qlModel) return qlModel;
+  status("Memuat pustaka Quran Lab…");
+  qlApi = qlApi || await muatQL();
+  if (!qlClient) qlClient = await qlApi.TajweedClient.create({ key });
+  status("Menyiapkan TajweedFormer (unduhan sekitar 56 MB, sekali saja)…");
+  qlModel = await qlClient.model();
+  return qlModel;
+}
+async function bacaSemua(iter, f) { if (!iter) return; for await (const x of iter) f(x); }
+async function dengarC(audio) {
+  const m = await siapC(), dur = audio.length / SR;
+  status("TajweedFormer mendengarkan…");
+  const sess = await m.listen({ from: audio, sampleRate: SR, pace: "fast" });
+  let akhir = null, galat = null, detak = Date.now(), terakhir = null;
+  const jaga = setInterval(() => { if (Date.now() - detak > 30000) { clearInterval(jaga); try { sess.finish?.(); } catch (e) {} } }, 5000);
+  await Promise.allSettled([
+    bacaSemua(sess.chunks, c => { detak = Date.now(); terakhir = c; if (c.endMs != null) status(`TajweedFormer mendengarkan… ${det(c.endMs / 1000)} dari ${det(dur)}`); }),
+    bacaSemua(sess.events, e => { detak = Date.now(); if (e.type === "ended") { akhir = e.reason; if (e.error) galat = e.error; } })
+  ]);
+  clearInterval(jaga);
+  let d = null;
+  try { const h = await sess.finish(); d = await h.decoded(); } catch (e) { d = terakhir?.decoded || null; }
+  if (!d || !d.tokens) throw new Error((galat?.message || "TajweedFormer tidak memberi hasil") + (galat?.fix ? " " + galat.fix : akhir ? ` (${akhir})` : ""));
+  const tk = m.tokens, heard = [], teks = [];
+  for (const t of d.tokens) {
+    if (t.id === tk.blank) continue;
+    const n = String(tk.name(t.id) ?? "");
+    teks.push(n === "|" ? " " : n);
+    for (const ch of n) {
+      const c = hurufDengar(ch);
+      if (c && !(heard.length && heard[heard.length - 1].c === c)) heard.push({ c, t: (t.firstMs ?? 0) / 1000, p: Number.isFinite(t.confidence) ? t.confidence : 1 });
+    }
+  }
+  return { heard, mentah: teks.join("").replace(/\s+/g, " ").trim() };
+}
+
+// Bila bagian yang terlupa ternyata berisi ayat dari surat lain, tandai ayat itu lupa dan sebutkan bacaan yang terdengar.
+function terapkanLain(h, s, heard) {
+  const lain = cariAyatLain(AYAT, s, heard);
+  if (!lain.length) return { ...h, lain };
+  const ayat = h.ayat.map(a => { const x = lain.find(l => a.a >= l.dari && a.a <= l.sampai); return x && a.label !== "belum" ? { ...a, label: "lupa", skor: 0, diganti: x } : a; });
+  const dinilai = ayat.filter(x => x.skor != null);
+  return { ...h, ayat, lain, skor: Math.round(dinilai.reduce((t, x) => t + x.skor, 0) / Math.max(1, dinilai.length)) };
+}
+
 // ---------- jalankan ----------
 async function nilai(sumber) {
   if (U.sibuk) return; U.sibuk = true; U.hasil = null; U.asli = new Set(); render();
@@ -187,20 +261,20 @@ async function nilai(sumber) {
     if (U.audioUrl) URL.revokeObjectURL(U.audioUrl);
     U.audioUrl = URL.createObjectURL(wavDari(audio));
     const tDengar = performance.now();
-    const d = U.model === "a" ? await dengarA(audio) : await dengarB(audio);
+    const d = U.model === "a" ? await dengarA(audio) : U.model === "c" ? await dengarC(audio) : await dengarB(audio);
     const tNilai = performance.now();
     status("Menjajarkan dengan teks ayat…");
-    const h = nilaiSurat(AYAT[s], d.heard, { sebagian: U.sebagian, yakin: U.yakin });
-    U.hasil = { ...h, s, label, model: U.model === "a" ? "Whisper Quran (Basira)" : "Tajweed v2 int8", durasi: audio.length / SR,
+    const h = terapkanLain(nilaiSurat(AYAT[s], d.heard, { sebagian: U.sebagian, yakin: U.yakin }), s, d.heard);
+    U.hasil = { ...h, s, label, model: NAMA_MODEL[U.model], durasi: audio.length / SR,
       sebagian: U.sebagian, yakin: U.yakin, heardRaw: d.heard, proses: (performance.now() - mulai) / 1000, dengar: (tNilai - tDengar) / 1000, mentah: d.mentah, nHuruf: d.heard.length };
     status("");
-  } catch (e) { console.error(e); status(`Gagal: ${e.message || e}`); }
+  } catch (e) { console.error(e); status(`Gagal: ${e.message || e}${e.fix ? " " + e.fix : ""}`); }
   U.sibuk = false; render();
 }
 
 function nilaiUlang() {
   const h = U.hasil; if (!h || !h.heardRaw) return render();
-  const n = nilaiSurat(AYAT[h.s], h.heardRaw, { sebagian: h.sebagian, yakin: U.yakin });
+  const n = terapkanLain(nilaiSurat(AYAT[h.s], h.heardRaw, { sebagian: h.sebagian, yakin: U.yakin }), h.s, h.heardRaw);
   U.hasil = { ...h, ...n, yakin: U.yakin }; const y = scrollY; render(); scrollTo(0, y);
 }
 
@@ -223,7 +297,7 @@ function ringkas() {
     versi: VERSI, perangkat: navigator.userAgent, model: h.model, surat: h.s, durasiDetik: Math.round(h.durasi), prosesDetik: Math.round(h.proses * 10) / 10,
     dengarDetik: Math.round(h.dengar * 10) / 10, skor: h.skor, ayat: h.ayat.map(a => [a.a, a.skor, a.label, a.jeda]),
     sebagian: !!h.sebagian, yakin: !!h.yakin, tandaMesin: h.kata.filter(k => (k.status !== "benar" && k.status !== "belum") || k.tambah).map(k => [`${k.a}:${k.k + 1}`, k.status, k.skor, k.tambah || ""]),
-    dengar: h.mentah.slice(0, 1500), tandaOrtu: [...U.asli].map(k => { const [a, i] = k.split(":"); return `${a}:${+i + 1}`; }), metrik: m
+    lain: (h.lain || []).map(l => [`${l.dari}-${l.sampai}`, `${l.s}:${l.a}`, l.mirip]), dengar: h.mentah.slice(0, 1500), tandaOrtu: [...U.asli].map(k => { const [a, i] = k.split(":"); return `${a}:${+i + 1}`; }), metrik: m
   });
 }
 
@@ -240,7 +314,9 @@ function render() {
   <div class="card">
     <h3>1. Pilih model</h3>
     <label><input type="radio" name="mdl" value="b"${U.model === "b" ? " checked" : ""}> Model kecil Tajweed v2 (unduh sekitar 40 MB sekali)</label><br>
-    <label><input type="radio" name="mdl" value="a"${U.model === "a" ? " checked" : ""}> Whisper khusus Al-Quran, pembanding (unduh sekitar 100 MB sekali)</label>
+    <label><input type="radio" name="mdl" value="a"${U.model === "a" ? " checked" : ""}> Whisper khusus Al-Quran, pembanding (unduh sekitar 100 MB sekali)</label><br>
+    <label><input type="radio" name="mdl" value="c"${U.model === "c" ? " checked" : ""}> TajweedFormer dari Quran Lab (perlu kunci Anda sendiri, unduh sekitar 56 MB sekali)</label>
+    ${U.model === "c" ? kunciHtml() : ""}
   </div>
   <div class="card">
     <h3>2. Pilih suara yang dinilai</h3>
@@ -254,6 +330,10 @@ function render() {
     <p class="prog" id="st">${esc(U.st || "")}</p>
   </div>
   ${h ? hasilHtml(h, m) : ""}`;
+}
+function kunciHtml() {
+  return `<div class="ay"><p class="mut"><small>Buat kunci web gratis di sdk.quranlab.ai (masuk dengan akun Hugging Face), untuk alamat https://mfarkhann.github.io. Kunci hanya disimpan di HP ini dan hanya dipakai untuk membuka model Quran Lab. Saat pertama dipakai, Quran Lab akan bertanya apakah rekaman boleh dibagikan ke mereka; jawab sesuai keinginan Anda.</small></p>
+    ${adaKunci() ? `<p>Kunci Quran Lab tersimpan di HP ini. <button class="w sm" data-act="hapusKunci">Hapus kunci</button></p>` : `<p><input type="password" id="kunciQL" autocomplete="off" placeholder="qlk_v1_..." style="width:100%"><br><button class="g" data-act="simpanKunci">Simpan kunci di HP ini</button></p>`}</div>`;
 }
 function hasilHtml(h, m) {
   const hit = l => h.ayat.filter(a => a.label === l).length;
@@ -271,6 +351,7 @@ function hasilHtml(h, m) {
     <button class="g" data-act="salin">Salin hasil untuk dikirim</button>
     <textarea id="ringkas" readonly style="display:none"></textarea>
   </div>
+  ${h.lain?.length ? `<div class="card"><h3>Bacaan surat lain terdengar</h3>${h.lain.map(l => `<p>Ayat ${l.dari === l.sampai ? l.dari : `${l.dari} sampai ${l.sampai}`} sepertinya diganti bacaan ${esc(namaS(l.s))} ayat ${l.a}${l.mirip < 80 ? " (kecocokan rendah, dengarkan ulang)" : ""}. ${l.t != null ? `<button class="sm w" data-act="putar" data-t="${l.t}">▶ ${det(l.t)}</button>` : ""}</p>`).join("")}</div>` : ""}
   <div class="card">${h.ayat.map(a => ayatHtml(h, a)).join("")}</div>
   <div class="card"><details><summary>Bunyi yang terdengar oleh mesin (${h.nHuruf} huruf)</summary><pre>${esc(h.mentah)}</pre></details></div>`;
 }
@@ -278,11 +359,11 @@ function ayatHtml(h, a) {
   const ks = h.kata.filter(k => k.a === a.a);
   const kata = ks.map(k => `<span class="w ${k.status === "benar" ? "" : k.status === "belum" ? "mut" : k.status}${U.asli.has(`${k.a}:${k.k}`) ? " asli" : ""}" data-act="tanda" data-k="${k.a}:${k.k}" title="${k.status} ${k.skor}">${esc(k.teks)}${k.tambah ? `<sup>${k.tambah === "ulang" ? "↻" : "+"}</sup>` : ""}</span>`).join(" ");
   if (a.label === "belum") return `<div class="ay"><div class="ayh"><span><b>Ayat ${a.a}</b> · <span class="mut">belum dibaca, tidak dinilai</span></span></div><div class="ar mut">${ks.map(k => esc(k.teks)).join(" ")}</div></div>`;
-  return `<div class="ay"><div class="ayh"><span><b>Ayat ${a.a}</b> · <span class="lb-${a.label}">${a.label}</span> · ${a.skor}${a.jeda > AMBANG.jeda ? ` · jeda ${a.jeda} dtk` : ""}</span>${a.t != null ? `<button class="sm w" data-act="putar" data-t="${a.t}">▶ ${det(a.t)}</button>` : ""}</div>
+  return `<div class="ay"><div class="ayh"><span><b>Ayat ${a.a}</b> · <span class="lb-${a.label}">${a.label}</span>${a.diganti ? ` <small class="mut">(diganti ${esc(NAMA[a.diganti.s]?.[0] || a.diganti.s)} ${a.diganti.a})</small>` : ""} · ${a.skor}${a.jeda > AMBANG.jeda ? ` · jeda ${a.jeda} dtk` : ""}</span>${a.t != null ? `<button class="sm w" data-act="putar" data-t="${a.t}">▶ ${det(a.t)}</button>` : ""}</div>
     <div class="ar">${kata}</div></div>`;
 }
 
-document.addEventListener("change", e => { if (e.target.name === "mdl") U.model = e.target.value; else if (e.target.id === "sebagian") U.sebagian = e.target.checked; else if (e.target.id === "yakin") { U.yakin = e.target.checked; nilaiUlang(); } else if (e.target.id in U.pilih) U.pilih[e.target.id] = e.target.value; });
+document.addEventListener("change", e => { if (e.target.name === "mdl") { U.model = e.target.value; render(); } else if (e.target.id === "sebagian") U.sebagian = e.target.checked; else if (e.target.id === "yakin") { U.yakin = e.target.checked; nilaiUlang(); } else if (e.target.id in U.pilih) U.pilih[e.target.id] = e.target.value; });
 document.addEventListener("click", e => {
   const b = e.target.closest("[data-act]"); if (!b) return;
   const act = b.dataset.act;
@@ -294,6 +375,8 @@ document.addEventListener("click", e => {
   else if (act === "file") { const f = $("#berkas").files[0]; if (!f) return status("Pilih berkas suara dulu."); nilai({ jenis: "file", file: f, s: +$("#sBerkas").value }); }
   else if (act === "qari") nilai({ jenis: "qari", s: +$("#sQari").value, lewati: +$("#lewati").value || 0 });
   else if (act === "tanda") { const k = b.dataset.k; U.asli.has(k) ? U.asli.delete(k) : U.asli.add(k); const y = scrollY; render(); scrollTo(0, y); }
+  else if (act === "simpanKunci") { const v = ($("#kunciQL")?.value || "").trim(); if (!v) return status("Tempel kuncinya dulu."); try { localStorage.setItem(KUNCI_QL, v); status("Kunci tersimpan di HP ini."); } catch (e) { status("Kunci tidak bisa disimpan di HP ini."); } render(); }
+  else if (act === "hapusKunci") { try { localStorage.removeItem(KUNCI_QL); } catch (e) {} qlClient?.close?.(); qlClient = null; qlModel = null; status("Kunci dihapus dari HP ini."); render(); }
   else if (act === "putar") { const a = $("#aud"); a.currentTime = Math.max(0, +b.dataset.t - 0.3); a.play(); }
   else if (act === "salin") {
     const t = ringkas(), ta = $("#ringkas"); ta.value = t; ta.style.display = "block";

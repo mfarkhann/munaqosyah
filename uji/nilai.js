@@ -215,6 +215,52 @@ export function nilaiSurat(ayatList, heard, opsi = {}) {
   return { skor, ayat, kata: hasilKata };
 }
 
+// Cari ayat dari surat lain yang terdengar di bagian yang terlupa (misalnya anak pindah ke surat lain).
+// Hanya untuk model yang memberi waktu tiap huruf, supaya pencarian terbatas pada bagian yang bermasalah.
+let SEMUA = null;
+function semuaAyat(AYAT) {
+  if (SEMUA) return SEMUA;
+  SEMUA = [];
+  for (const s of Object.keys(AYAT)) AYAT[s].forEach((t, i) => { const { huruf } = susunSurat([t]); if (huruf.length >= 8) SEMUA.push({ s: +s, a: i + 1, h: huruf }); });
+  return SEMUA;
+}
+function biayaDi(X, seg) {
+  const ops = jajarkan(X.h, seg); let first = -1, last = -1, cost = 0;
+  for (const o of ops) if (o.e >= 0 && o.h >= 0) { if (first < 0) first = o.h; last = o.h; }
+  for (const o of ops) {
+    if (o.e >= 0 && o.h < 0) cost += hapusE(X.h[o.e]);
+    else if (o.e >= 0) cost += Math.min(1, biayaGanti(X.h[o.e].c, seg[o.h].c));
+    else if (o.h > first && o.h < last) cost += Math.min(1, biayaSisip(seg[o.h].c));
+  }
+  return { r: cost / X.h.length, first, last };
+}
+export const AMBANG_LAIN = 0.3;
+// Dinilai dengan aturan ketat (bukan mode yakin), lalu dilaporkan hanya bila ayat lain jelas lebih cocok
+// daripada ayat yang seharusnya.
+export function cariAyatLain(AYAT, s, heard) {
+  if (!heard.length || heard.some(h => h.t == null)) return [];
+  const hasil = nilaiSurat(AYAT[s], heard, { yakin: false });
+  const ay = hasil.ayat, kata = hasil.kata, out = [];
+  const bermasalah = a => a.label === "lupa" || a.salah + a.lewat >= 2;
+  for (let i = 0; i < ay.length; i++) {
+    if (!bermasalah(ay[i])) continue;
+    let j = i; while (j + 1 < ay.length && bermasalah(ay[j + 1])) j++;
+    const dari = ay[i].a, sampai = ay[j].a;
+    const sebelum = kata.filter(k => k.a < dari && k.status === "benar" && k.akhir != null).at(-1);
+    const sesudah = kata.find(k => k.a > sampai && k.status === "benar" && k.t != null);
+    const t0 = sebelum ? sebelum.akhir : -Infinity, t1 = sesudah ? sesudah.t : Infinity;
+    const seg = heard.filter(h => h.t > t0 && h.t < t1);
+    if (seg.length >= 8) {
+      const hits = semuaAyat(AYAT).filter(X => X.s !== +s).map(X => ({ s: X.s, a: X.a, ...biayaDi(X, seg) })).sort((x, y) => x.r - y.r);
+      const best = hits[0];
+      const harus = { h: susunSurat(AYAT[s].slice(dari - 1, sampai)).huruf }, rHarus = biayaDi(harus, seg).r;
+      if (best && best.r <= AMBANG_LAIN && best.r + 0.2 <= rHarus) out.push({ dari, sampai, s: best.s, a: best.a, mirip: Math.round(100 * (1 - best.r)), t: seg[best.first]?.t ?? null });
+    }
+    i = j;
+  }
+  return out;
+}
+
 // Ubah keluaran CTC (log-prob per 20 ms) menjadi deretan huruf dengan waktu.
 export function dekodeCTC(frames, simbol, blank = 0) {
   // frames: [{k: indeks simbol terbaik, p: peluang, t: detik}]

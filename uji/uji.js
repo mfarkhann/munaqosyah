@@ -4,7 +4,7 @@ import { AYAT, NAMA } from "../data.js?v=20261228a";
 import { logMel } from "./mel.js?v=20261229a";
 import { nilaiSurat, dekodeCTC, hurufTeks, AMBANG } from "./nilai.js?v=20261229a";
 
-const VERSI = "uji-20261229a";
+const VERSI = "uji-20261229b";
 const ORT_URL = "https://cdn.jsdelivr.net/npm/onnxruntime-web@1.31.1/dist/";
 const MODEL_B = "https://huggingface.co/HisnLabs/tajweed-v2/resolve/main/onnx/model-int8.onnx";
 const SIMBOL_B = ["ء","ب","ت","ث","ج","ح","خ","د","ذ","ر","ز","س","ش","ص","ض","ط","ظ","ع","غ","ف","ق","ك","ل","م","ن","ه","و","ي","ا","ۦ","ۥ","َ","ُ","ِ","۪","ـ","ٲ","ڇ","ں","۾","ۜ","ؙ"];
@@ -186,7 +186,7 @@ function ringkas() {
 }
 
 // ---------- tampilan ----------
-function status(t) { const el = $("#st"); if (el) el.textContent = t; }
+function status(t) { U.st = t; const el = $("#st"); if (el) el.textContent = t; }
 function opsiSurat(id, pilih = 78) { return `<select id="${id}">${SURAT.map(s => `<option value="${s}"${s === pilih ? " selected" : ""}>${esc(namaS(s))}</option>`).join("")}</select>`; }
 function render() {
   const h = U.hasil, m = metrik();
@@ -205,7 +205,7 @@ function render() {
     ${daftar ? `<p><b>Rekaman anak</b><br><select id="rek">${daftar}</select> <button data-act="rek"${U.sibuk ? " disabled" : ""}>Nilai rekaman</button></p>` : `<p class="mut"><small>Belum ada rekaman di HP ini. Buka halaman ini di HP anak atau HP orang tua yang sudah tersambung.</small></p>`}
     <p><b>Berkas suara</b><br><input type="file" id="berkas" accept="audio/*"> ${opsiSurat("sBerkas")} <button class="g" data-act="file"${U.sibuk ? " disabled" : ""}>Nilai berkas</button></p>
     <p><b>Suara qari (untuk cek alat)</b><br>${opsiSurat("sQari", 112)} lewati ayat <input id="lewati" type="number" min="0" value="0" style="width:4.5em"> <button class="w" data-act="qari"${U.sibuk ? " disabled" : ""}>Nilai suara qari</button></p>
-    <p class="prog" id="st"></p>
+    <p class="prog" id="st">${esc(U.st || "")}</p>
   </div>
   ${h ? hasilHtml(h, m) : ""}`;
 }

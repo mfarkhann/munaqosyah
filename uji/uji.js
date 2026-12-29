@@ -2,9 +2,9 @@
 // hanya membaca rekaman, menilai di HP ini, dan menampilkan hasil.
 import { AYAT, NAMA } from "../data.js?v=20261228a";
 import { logMel } from "./mel.js?v=20261229a";
-import { nilaiSurat, dekodeCTC, hurufTeks, hurufDengar, cariAyatLain, AMBANG } from "./nilai.js?v=20261229j";
+import { nilaiSurat, dekodeCTC, hurufTeks, hurufDengar, cariAyatLain, AMBANG } from "./nilai.js?v=20261229k";
 
-const VERSI = "uji-20261229j";
+const VERSI = "uji-20261229k";
 const ORT_URL = "https://cdn.jsdelivr.net/npm/onnxruntime-web@1.31.1/dist/";
 const MODEL_B = "https://huggingface.co/HisnLabs/tajweed-v2/resolve/main/onnx/model-int8.onnx";
 const SIMBOL_B = ["ء","ب","ت","ث","ج","ح","خ","د","ذ","ر","ز","س","ش","ص","ض","ط","ظ","ع","غ","ف","ق","ك","ل","م","ن","ه","و","ي","ا","ۦ","ۥ","َ","ُ","ِ","۪","ـ","ٲ","ڇ","ں","۾","ۜ","ؙ"];
@@ -351,7 +351,7 @@ function hasilHtml(h, m) {
     <button class="g" data-act="salin">Salin hasil untuk dikirim</button>
     <textarea id="ringkas" readonly style="display:none"></textarea>
   </div>
-  ${h.lain?.length ? `<div class="card"><h3>Bacaan surat lain terdengar</h3>${h.lain.map(l => `<p>Ayat ${l.dari === l.sampai ? l.dari : `${l.dari} sampai ${l.sampai}`} sepertinya diganti bacaan ${esc(namaS(l.s))} ayat ${l.a}${l.mirip < 80 ? " (kecocokan rendah, dengarkan ulang)" : ""}. ${l.t != null ? `<button class="sm w" data-act="putar" data-t="${l.t}">▶ ${det(l.t)}</button>` : ""}</p>`).join("")}</div>` : ""}
+  ${h.lain?.length ? `<div class="card"><h3>Bacaan surat lain terdengar</h3>${h.lain.map(l => `<p>Ayat ${l.dari === l.sampai ? l.dari : `${l.dari} sampai ${l.sampai}`} ${l.mirip >= 80 ? `sepertinya diganti bacaan ${esc(namaS(l.s))} ayat ${l.a}` : `mungkin diganti bacaan lain; yang paling mirip ${esc(namaS(l.s))} ayat ${l.a}, tetapi kecocokannya rendah`}. Dengarkan bagian ini. ${l.t != null ? `<button class="sm w" data-act="putar" data-t="${l.t}">▶ ${det(l.t)}</button>` : ""}</p>`).join("")}</div>` : ""}
   <div class="card">${h.ayat.map(a => ayatHtml(h, a)).join("")}</div>
   <div class="card"><details><summary>Bunyi yang terdengar oleh mesin (${h.nHuruf} huruf)</summary><pre>${esc(h.mentah)}</pre></details></div>`;
 }
@@ -359,7 +359,7 @@ function ayatHtml(h, a) {
   const ks = h.kata.filter(k => k.a === a.a);
   const kata = ks.map(k => `<span class="w ${k.status === "benar" ? "" : k.status === "belum" ? "mut" : k.status}${U.asli.has(`${k.a}:${k.k}`) ? " asli" : ""}" data-act="tanda" data-k="${k.a}:${k.k}" title="${k.status} ${k.skor}">${esc(k.teks)}${k.tambah ? `<sup>${k.tambah === "ulang" ? "↻" : "+"}</sup>` : ""}</span>`).join(" ");
   if (a.label === "belum") return `<div class="ay"><div class="ayh"><span><b>Ayat ${a.a}</b> · <span class="mut">belum dibaca, tidak dinilai</span></span></div><div class="ar mut">${ks.map(k => esc(k.teks)).join(" ")}</div></div>`;
-  return `<div class="ay"><div class="ayh"><span><b>Ayat ${a.a}</b> · <span class="lb-${a.label}">${a.label}</span>${a.diganti ? ` <small class="mut">(diganti ${esc(NAMA[a.diganti.s]?.[0] || a.diganti.s)} ${a.diganti.a})</small>` : ""} · ${a.skor}${a.jeda > AMBANG.jeda ? ` · jeda ${a.jeda} dtk` : ""}</span>${a.t != null ? `<button class="sm w" data-act="putar" data-t="${a.t}">▶ ${det(a.t)}</button>` : ""}</div>
+  return `<div class="ay"><div class="ayh"><span><b>Ayat ${a.a}</b> · <span class="lb-${a.label}">${a.label}</span>${a.diganti ? ` <small class="mut">(${a.diganti.mirip >= 80 ? `diganti ${esc(NAMA[a.diganti.s]?.[0] || a.diganti.s)} ${a.diganti.a}` : "mungkin diganti bacaan lain"})</small>` : ""} · ${a.skor}${a.jeda > AMBANG.jeda ? ` · jeda ${a.jeda} dtk` : ""}</span>${a.t != null ? `<button class="sm w" data-act="putar" data-t="${a.t}">▶ ${det(a.t)}</button>` : ""}</div>
     <div class="ar">${kata}</div></div>`;
 }
 

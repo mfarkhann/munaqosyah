@@ -4,7 +4,7 @@ import { AYAT, NAMA } from "../data.js?v=20261228a";
 import { logMel } from "./mel.js?v=20261229a";
 import { nilaiSurat, dekodeCTC, hurufTeks, AMBANG } from "./nilai.js?v=20261229a";
 
-const VERSI = "uji-20261229b";
+const VERSI = "uji-20261229c";
 const ORT_URL = "https://cdn.jsdelivr.net/npm/onnxruntime-web@1.31.1/dist/";
 const MODEL_B = "https://huggingface.co/HisnLabs/tajweed-v2/resolve/main/onnx/model-int8.onnx";
 const SIMBOL_B = ["ء","ب","ت","ث","ج","ح","خ","د","ذ","ر","ز","س","ش","ص","ض","ط","ظ","ع","غ","ف","ق","ك","ل","م","ن","ه","و","ي","ا","ۦ","ۥ","َ","ُ","ِ","۪","ـ","ٲ","ڇ","ں","۾","ۜ","ؙ"];
@@ -52,9 +52,12 @@ async function suaraQari(s, lewati) {
   for (let a = 1; a <= AYAT[s].length; a++) {
     if (a === lewati) continue;
     status(`Mengunduh suara qari ayat ${a} dari ${AYAT[s].length}…`);
-    const r = await fetch(`https://cdn.islamic.network/quran/audio/128/ar.husary/${awal + a - 1}.mp3`);
-    if (!r.ok) throw new Error("Suara qari gagal diunduh");
-    out.push(await keMono16k(await r.blob()));
+    let blob = null;
+    for (const u of [`https://everyayah.com/data/Husary_128kbps/${pad3(s)}${pad3(a)}.mp3`, `https://cdn.islamic.network/quran/audio/128/ar.husary/${awal + a - 1}.mp3`]) {
+      try { const r = await fetch(u, { mode: "cors" }); if (r.ok) { blob = await r.blob(); break; } } catch (e) {}
+    }
+    if (!blob) throw new Error("Suara qari gagal diunduh");
+    out.push(await keMono16k(blob));
     out.push(new Float32Array(SR * 0.5));
   }
   const n = out.reduce((t, x) => t + x.length, 0), all = new Float32Array(n); let o = 0;
@@ -74,7 +77,8 @@ let sesiB = null;
 async function unduhModel(url, label) {
   let cache = null; try { cache = await caches.open("uji-model-v1"); } catch (e) {}
   const ada = cache && await cache.match(url); if (ada) return new Uint8Array(await ada.arrayBuffer());
-  const r = await fetch(url); if (!r.ok) throw new Error(`Model gagal diunduh (${r.status})`);
+  let r; try { r = await fetch(url); } catch (e) { throw new Error("Model gagal diunduh dari " + new URL(url).host + ": " + e.message); }
+  if (!r.ok) throw new Error(`Model gagal diunduh (${r.status})`);
   const total = +r.headers.get("content-length") || 0, rd = r.body.getReader(), parts = []; let got = 0;
   for (;;) { const { done, value } = await rd.read(); if (done) break; parts.push(value); got += value.length; status(`Mengunduh ${label}: ${(got / 1e6).toFixed(1)}${total ? ` dari ${(total / 1e6).toFixed(1)}` : ""} MB`); }
   const u8 = new Uint8Array(got); let o = 0; for (const p of parts) { u8.set(p, o); o += p.length; }
@@ -83,11 +87,11 @@ async function unduhModel(url, label) {
 }
 async function siapB() {
   if (sesiB) return sesiB;
-  const ort = await import(ORT_URL + "ort.wasm.min.mjs");
+  let ort; try { ort = await import(ORT_URL + "ort.wasm.min.mjs"); } catch (e) { throw new Error("Pustaka ONNX gagal dimuat dari jsdelivr: " + e.message); }
   ort.env.wasm.wasmPaths = ORT_URL; ort.env.wasm.numThreads = 1;
   const u8 = await unduhModel(MODEL_B, "model kecil");
   status("Menyiapkan model…");
-  const sess = await ort.InferenceSession.create(u8, { executionProviders: ["wasm"] });
+  let sess; try { sess = await ort.InferenceSession.create(u8, { executionProviders: ["wasm"] }); } catch (e) { throw new Error("Model gagal disiapkan: " + e.message); }
   sesiB = { ort, sess };
   return sesiB;
 }

@@ -9,7 +9,7 @@ const SURYA = new Set([..."تثدذرزسشصضطظلن"]);
 const LEWAT = new Set(["ا", "ى", "ٱ", "\u0670"]);
 
 // Kelas bunyi yang mirip: tertukar di antara keduanya dihitung sebagian.
-const MIRIP = [["ن", "م"], ["س", "ص"], ["ث", "س"], ["ذ", "ز"], ["ذ", "ظ"], ["ظ", "ض"], ["د", "ض"], ["ت", "ط"], ["ه", "ح"], ["ء", "ع"], ["ق", "ك"], ["ح", "خ"], ["غ", "خ"]];
+const MIRIP = [["ن", "م"], ["س", "ص"], ["ث", "س"], ["ذ", "ز"], ["ذ", "ظ"], ["ظ", "ض"], ["د", "ض"], ["ت", "ط"], ["ه", "ح"], ["ء", "ع"], ["ق", "ك"], ["ح", "خ"], ["غ", "خ"], ["ل", "ن"]];
 const MIRIP_SET = new Set(MIRIP.flatMap(([a, b]) => [a + b, b + a]));
 // Huruf yang sering hilang atau bertambah tanpa salah hafalan (mad, hamzah washal, nun tanwin saat idgham).
 const RINGAN = new Set(["و", "ي", "ء", "n"]);
@@ -43,7 +43,6 @@ export function hurufDengar(sym) {
   if (sym === "ۦ") return "ي";
   if (sym === "ں") return "ن";
   if (sym === "۾") return "م";
-  if (sym === "ڇ") return "ج";
   if (HAMZA.has(sym)) return "ء";
   if (LEWAT.has(sym) || HARAKAT.test(sym) || sym === SHADDA) return null;
   if (/[\u0621-\u064A]/.test(sym)) return sym;
@@ -57,15 +56,17 @@ export function hurufTeks(teks) {
   return out.filter((x, i) => !i || x.c !== out[i - 1].c);
 }
 
+const IDGHAM = new Set([..."يرملون"]);
 function biayaGanti(a, b) {
   if (a === b) return 0;
+  if ((a === "ن" || a === "n") && IDGHAM.has(b)) return 0.2;
   if (a === "ة" && (b === "ت" || b === "ه")) return 0;
   if (a === "n" && (b === "ن" || b === "م")) return 0;
   if (MIRIP_SET.has(a + b)) return 0.5;
   return 1;
 }
-const biayaHapus = a => (RINGAN.has(a) ? 0.3 : 1);
-const biayaSisip = b => (b === "و" || b === "ي" || b === "ء" ? 0.35 : 1);
+const biayaHapus = a => (RINGAN.has(a) ? 0.3 : a === "ن" ? 0.5 : 1);
+const biayaSisip = b => (b === "و" || b === "ي" || b === "ء" ? 0.3 : 1);
 
 // Susun daftar huruf seharusnya untuk satu surat: [{c, w}] dengan w = indeks kata global.
 export function susunSurat(ayatList) {
@@ -99,6 +100,8 @@ export function jajarkan(exp, heard) {
       // cocok/ganti
       let v = pM[j - 1], k = 0; if (pX[j - 1] < v) { v = pX[j - 1]; k = 1; } if (pY[j - 1] < v) { v = pY[j - 1]; k = 2; }
       cM[j] = v + biayaGanti(a, b); tb[0][r + j] = k;
+      // huruf ringan (mad, hamzah, nun) boleh hilang tanpa membuka celah
+      if (ha < 1 && pM[j] + ha < cM[j]) { cM[j] = pM[j] + ha; tb[0][r + j] = 3; }
       // hapus (huruf seharusnya tidak terdengar)
       const g = BUKA;
       let x = pM[j] + g + ha, kx = 0; if (pX[j] + ha < x) { x = pX[j] + ha; kx = 1; } if (pY[j] + g + ha < x) { x = pY[j] + g + ha; kx = 2; }
@@ -107,6 +110,7 @@ export function jajarkan(exp, heard) {
       const hb = ujung ? 0 : biayaSisip(b), gb = ujung ? 0 : BUKA;
       let y = cM[j - 1] + gb + hb, ky = 0; if (cY[j - 1] + hb < y) { y = cY[j - 1] + hb; ky = 2; } if (cX[j - 1] + gb + hb < y) { y = cX[j - 1] + gb + hb; ky = 1; }
       cY[j] = y; tb[2][r + j] = ky;
+      if (!ujung && hb < 1 && cM[j - 1] + hb < cM[j]) { cM[j] = cM[j - 1] + hb; tb[0][r + j] = 4; }
     }
     pM = cM; pX = cX; pY = cY;
   }
@@ -116,6 +120,8 @@ export function jajarkan(exp, heard) {
     if (i === 0) { ops.push({ e: -1, h: j - 1, ei: 0 }); j--; continue; }
     if (j === 0) { ops.push({ e: i - 1, h: -1 }); i--; continue; }
     const prev = tb[st][i * W + j];
+    if (st === 0 && prev === 3) { ops.push({ e: i - 1, h: -1 }); i--; st = 0; continue; }
+    if (st === 0 && prev === 4) { ops.push({ e: -1, h: j - 1, ei: i }); j--; st = 0; continue; }
     if (st === 0) { ops.push({ e: i - 1, h: j - 1 }); i--; j--; }
     else if (st === 1) { ops.push({ e: i - 1, h: -1 }); i--; }
     else { ops.push({ e: -1, h: j - 1, ei: i }); j--; }
@@ -133,22 +139,27 @@ export function nilaiSurat(ayatList, heard, opsi = {}) {
   const ops = jajarkan(huruf, heard);
   const st = kata.map(() => ({ biaya: 0, cocok: 0, t: null, akhir: null }));
   const sisipan = kata.map(() => []); // huruf tambahan setelah kata w
-  let lastW = -1;
+  let lastW = -1, run = [];
+  const tutupRun = nextE => {
+    if (!run.length) return;
+    const berat = run.filter(h => h.c !== "و" && h.c !== "ي" && h.c !== "ء");
+    if (lastW < 0) { run = []; return; } // taawudz, basmalah, atau suara sebelum ayat pertama
+    if (berat.length >= 3) sisipan[lastW].push(...run); // bacaan tambahan atau mengulang
+    else if (lastW >= 0 && nextE === lastW) for (const h of run) st[lastW].biaya += biayaSisip(h.c);
+    run = [];
+  };
   for (const o of ops) {
     if (o.e >= 0) {
-      const ex = huruf[o.e], s = st[ex.w];
+      const ex = huruf[o.e]; tutupRun(ex.w);
+      const s = st[ex.w];
       if (o.h >= 0) {
         const c = biayaGanti(ex.c, heard[o.h].c); s.biaya += c; if (c < 1) s.cocok++;
         const t = heard[o.h].t; if (t != null) { if (s.t == null) s.t = t; s.akhir = t; }
       } else s.biaya += biayaHapus(ex.c);
       lastW = ex.w;
-    } else {
-      // Sisipan: di dalam kata bila kata berikutnya sama dengan kata terakhir, selain itu di antara kata.
-      const nextE = o.ei < huruf.length ? huruf[o.ei].w : -1;
-      if (lastW >= 0 && nextE === lastW) st[lastW].biaya += biayaSisip(heard[o.h].c);
-      else if (lastW >= 0 && o.ei < huruf.length) sisipan[lastW].push(heard[o.h]);
-    }
+    } else if (o.ei < huruf.length) run.push(heard[o.h]); // sisipan di akhir rekaman diabaikan
   }
+  tutupRun(-1);
   const skel = kata.map((k, i) => huruf.filter(h => h.w === i && h.c !== "و" && h.c !== "ي" && h.c !== "ء").map(h => h.c).join(""));
   const hasilKata = kata.map((k, i) => {
     const s = st[i], n = Math.max(1, k.n), skor = s.cocok === 0 ? 0 : Math.max(0, 1 - s.biaya / n);
@@ -157,8 +168,9 @@ export function nilaiSurat(ayatList, heard, opsi = {}) {
     const ins = sisipan[i].filter(h => h.c !== "و" && h.c !== "ي" && h.c !== "ء");
     if (ins.length >= 3) {
       const str = ins.map(h => h.c).join("");
-      const sebelum = skel.slice(Math.max(0, i - 6), i + 1).join("") + " " + skel.slice(i + 1, i + 7).join("");
-      tambah = sebelum.includes(str) || str.length >= 3 && sebelum.includes(str.slice(0, Math.ceil(str.length * 0.7))) ? "ulang" : "tambah";
+      const sekitar = skel.slice(Math.max(0, i - 6), i + 7).join("");
+      let ada = 0; for (let x = 0; x + 1 < str.length; x++) if (sekitar.includes(str.slice(x, x + 2))) ada++;
+      tambah = ada >= 0.6 * Math.max(1, str.length - 1) ? "ulang" : "tambah";
     }
     return { a: k.a, k: k.k, teks: k.teks, skor: Math.round(skor * 100) / 100, status, t: s.t, akhir: s.akhir, tambah };
   });

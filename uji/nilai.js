@@ -78,7 +78,7 @@ export function susunSurat(ayatList) {
       if (!hs.length) return; // tanda waqaf
       const w = kata.length; kata.push({ a: ai + 1, k: ki, teks: k, n: hs.length });
       // Huruf awal yang sama dengan huruf akhir kata sebelumnya terdengar menyatu (misalnya ilal-ibil).
-      hs.forEach((c, x) => huruf.push({ c, w, opt: x === 0 && huruf.length > 0 && huruf[huruf.length - 1].c === c }));
+      hs.forEach((c, x) => huruf.push({ c, w, awal: x === 0, opt: x === 0 && huruf.length > 0 && huruf[huruf.length - 1].c === c }));
     });
   });
   return { kata, huruf };
@@ -96,7 +96,7 @@ export function jajarkan(exp, heard) {
   for (let i = 1; i <= m; i++) {
     const a = exp[i - 1].c, ha = hapusE(exp[i - 1]), cM = new Float32Array(W), cX = new Float32Array(W), cY = new Float32Array(W), r = i * W, ujung = i === m;
     cM[0] = INF; cY[0] = INF;
-    { const o = pM[0] + BUKA + ha, e = pX[0] + ha; if (o <= e) { cX[0] = o; tb[1][r] = 0; } else { cX[0] = e; tb[1][r] = 1; } }
+    { const o = pM[0] + (exp[i - 1].awal ? BUKA * 0.7 : BUKA) + ha, e = pX[0] + ha; if (o <= e) { cX[0] = o; tb[1][r] = 0; } else { cX[0] = e; tb[1][r] = 1; } }
     for (let j = 1; j <= n; j++) {
       const b = heard[j - 1].c;
       // cocok/ganti
@@ -105,7 +105,7 @@ export function jajarkan(exp, heard) {
       // huruf ringan (mad, hamzah, nun) boleh hilang tanpa membuka celah
       if (ha < 1 && pM[j] + ha < cM[j]) { cM[j] = pM[j] + ha; tb[0][r + j] = 3; }
       // hapus (huruf seharusnya tidak terdengar)
-      const g = BUKA;
+      const g = exp[i - 1].awal ? BUKA * 0.7 : BUKA; // celah yang mulai di awal kata lebih wajar
       let x = pM[j] + g + ha, kx = 0; if (pX[j] + ha < x) { x = pX[j] + ha; kx = 1; } if (pY[j] + g + ha < x) { x = pY[j] + g + ha; kx = 2; }
       cX[j] = x; tb[1][r + j] = kx;
       // sisip (huruf terdengar yang tidak ada di teks)
@@ -184,7 +184,9 @@ export function nilaiSurat(ayatList, heard, opsi = {}) {
     for (let x = 1; x < ks.length; x++) if (ks[x].t != null && ks[x - 1].akhir != null) jeda = Math.max(jeda, ks[x].t - ks[x - 1].akhir);
     const ulang = ks.slice(0, -1).some(k => k.tambah);
     const skor = Math.round(100 * (benar + 0.5 * ragu) / Math.max(1, ks.length));
-    const label = skor < 80 ? "lupa" : skor >= 95 && !lewat && jeda <= A.jeda && !ulang ? "lancar" : "tersendat";
+    // Kata ragu saja tidak membuat ayat dianggap lupa; lupa butuh kata yang salah atau terlewat.
+    const skorTegas = Math.round(100 * (ks.length - salah - lewat) / Math.max(1, ks.length));
+    const label = skorTegas < 60 || lewat >= 2 ? "lupa" : skor >= 95 && !lewat && jeda <= A.jeda && !ulang ? "lancar" : "tersendat";
     return { a: ai + 1, skor, label, benar, ragu, salah, lewat, jeda: Math.round(jeda * 10) / 10, ulang, t: ks.find(k => k.t != null)?.t ?? null };
   });
   const skor = Math.round(ayat.reduce((s, x) => s + x.skor, 0) / Math.max(1, ayat.length));

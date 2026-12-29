@@ -2,9 +2,9 @@
 // hanya membaca rekaman, menilai di HP ini, dan menampilkan hasil.
 import { AYAT, NAMA } from "../data.js?v=20261228a";
 import { logMel } from "./mel.js?v=20261229a";
-import { nilaiSurat, dekodeCTC, hurufTeks, AMBANG } from "./nilai.js?v=20261229e";
+import { nilaiSurat, dekodeCTC, hurufTeks, AMBANG } from "./nilai.js?v=20261229f";
 
-const VERSI = "uji-20261229e";
+const VERSI = "uji-20261229f";
 const ORT_URL = "https://cdn.jsdelivr.net/npm/onnxruntime-web@1.31.1/dist/";
 const MODEL_B = "https://huggingface.co/HisnLabs/tajweed-v2/resolve/main/onnx/model-int8.onnx";
 const SIMBOL_B = ["ء","ب","ت","ث","ج","ح","خ","د","ذ","ر","ز","س","ش","ص","ض","ط","ظ","ع","غ","ف","ق","ك","ل","م","ن","ه","و","ي","ا","ۦ","ۥ","َ","ُ","ِ","۪","ـ","ٲ","ڇ","ں","۾","ۜ","ؙ"];

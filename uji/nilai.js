@@ -244,12 +244,19 @@ export function cariAyatLain(AYAT, s, heard) {
   const bermasalah = a => a.label === "lupa" || a.salah + a.lewat >= 2;
   for (let i = 0; i < ay.length; i++) {
     if (!bermasalah(ay[i])) continue;
-    let j = i; while (j + 1 < ay.length && bermasalah(ay[j + 1])) j++;
+    // Bagian bermasalah meluas melewati ayat tersendat sampai ayat yang lancar, supaya satu bacaan pengganti tidak terpotong.
+    let j = i;
+    for (;;) {
+      if (j + 1 < ay.length && bermasalah(ay[j + 1])) j++;
+      else if (j + 2 < ay.length && ay[j + 1].label !== "lancar" && bermasalah(ay[j + 2])) j += 2;
+      else break;
+    }
     const dari = ay[i].a, sampai = ay[j].a;
     const sebelum = kata.filter(k => k.a < dari && k.status === "benar" && k.akhir != null).at(-1);
     const sesudah = kata.find(k => k.a > sampai && k.status === "benar" && k.t != null);
     const t0 = sebelum ? sebelum.akhir : -Infinity, t1 = sesudah ? sesudah.t : Infinity;
-    const seg = heard.filter(h => h.t > t0 && h.t < t1);
+    // Tanpa pegangan di depan maupun di belakang, seluruh rekaman dianggap kurang jelas; jangan menebak.
+    const seg = !sebelum && !sesudah ? [] : heard.filter(h => h.t > t0 && h.t < t1);
     if (seg.length >= 8) {
       const hits = semuaAyat(AYAT).filter(X => X.s !== +s).map(X => ({ s: X.s, a: X.a, ...biayaDi(X, seg) })).sort((x, y) => x.r - y.r);
       const best = hits[0];

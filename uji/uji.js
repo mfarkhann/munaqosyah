@@ -1,0 +1,264 @@
+// Halaman uji coba penilaian otomatis rekaman hafalan. Tidak mengubah data aplikasi anak:
+// hanya membaca rekaman, menilai di HP ini, dan menampilkan hasil.
+import { AYAT, NAMA } from "../data.js?v=20261228a";
+import { logMel } from "./mel.js?v=20261229a";
+import { nilaiSurat, dekodeCTC, hurufTeks, AMBANG } from "./nilai.js?v=20261229a";
+
+const VERSI = "uji-20261229a";
+const ORT_URL = "https://cdn.jsdelivr.net/npm/onnxruntime-web@1.31.1/dist/";
+const MODEL_B = "https://huggingface.co/HisnLabs/tajweed-v2/resolve/main/onnx/model-int8.onnx";
+const SIMBOL_B = ["ء","ب","ت","ث","ج","ح","خ","د","ذ","ر","ز","س","ش","ص","ض","ط","ظ","ع","غ","ف","ق","ك","ل","م","ن","ه","و","ي","ا","ۦ","ۥ","َ","ُ","ِ","۪","ـ","ٲ","ڇ","ں","۾","ۜ","ؙ"];
+const TF_URL = "https://cdn.jsdelivr.net/npm/@huggingface/transformers@4.4.0";
+const MODEL_A = "iqbalaesthetic/Basira";
+const SURAT = Object.keys(AYAT).map(Number).sort((a, b) => a - b);
+const SR = 16000;
+
+const $ = s => document.querySelector(s);
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const pad3 = n => String(n).padStart(3, "0");
+const namaS = s => `${NAMA[s]?.[0] || s} (${s})`;
+const det = x => x == null ? "–" : `${Math.floor(x / 60)}:${String(Math.floor(x % 60)).padStart(2, "0")}`;
+
+let S = {}; try { S = JSON.parse(localStorage.getItem("mq.v1")) || {}; } catch (e) { S = {}; }
+const REC = Object.entries(S.rec || {}).map(([id, r]) => ({ id, ...r })).sort((a, b) => b.t - a.t);
+const U = { model: "b", hasil: null, asli: new Set(), audioUrl: null, info: null, sibuk: false };
+
+// ---------- rekaman di HP ini ----------
+const idb = new Promise(res => { try { const r = indexedDB.open("mq-rekaman", 1); r.onupgradeneeded = () => r.result.createObjectStore("rec"); r.onsuccess = () => res(r.result); r.onerror = () => res(null); } catch (e) { res(null); } });
+async function recGet(k) { const db = await idb; if (!db) return null; return new Promise(ok => { const q = db.transaction("rec").objectStore("rec").get(k); q.onsuccess = () => ok(q.result || null); q.onerror = () => ok(null); }); }
+async function blobRekaman(r) {
+  const x = await recGet(r.id); if (x && x.blob) return x.blob;
+  if (r.n && S.sync?.kid && S.sync?.fid) {
+    status("Mengambil rekaman dari Firebase…");
+    const m = await import("../sync.js?v=20261228a");
+    return m.ambilRekaman(S.sync.fid, r.lg ? `${S.sync.kid}_${r.s}` : `${S.sync.kid}_${r.s}_${r.t}`, r.n, r.type);
+  }
+  throw new Error("Berkas rekaman tidak ada di HP ini dan belum terkirim ke Firebase.");
+}
+
+// ---------- suara ----------
+async function keMono16k(blob) {
+  const ab = await blob.arrayBuffer();
+  const ctx = new (window.AudioContext || window.webkitAudioContext)();
+  const buf = await new Promise((ok, no) => { const p = ctx.decodeAudioData(ab, ok, no); if (p && p.then) p.then(ok, no); });
+  ctx.close?.();
+  const n = Math.ceil(buf.duration * SR), off = new OfflineAudioContext(1, n, SR);
+  const src = off.createBufferSource(); src.buffer = buf; src.connect(off.destination); src.start();
+  const out = await off.startRendering();
+  return out.getChannelData(0).slice();
+}
+async function suaraQari(s, lewati) {
+  const out = []; let awal = 5673; for (const x of SURAT) { if (x === s) break; awal += AYAT[x].length; }
+  for (let a = 1; a <= AYAT[s].length; a++) {
+    if (a === lewati) continue;
+    status(`Mengunduh suara qari ayat ${a} dari ${AYAT[s].length}…`);
+    const r = await fetch(`https://cdn.islamic.network/quran/audio/128/ar.husary/${awal + a - 1}.mp3`);
+    if (!r.ok) throw new Error("Suara qari gagal diunduh");
+    out.push(await keMono16k(await r.blob()));
+    out.push(new Float32Array(SR * 0.5));
+  }
+  const n = out.reduce((t, x) => t + x.length, 0), all = new Float32Array(n); let o = 0;
+  for (const x of out) { all.set(x, o); o += x.length; }
+  return all;
+}
+function wavDari(f32) {
+  const b = new ArrayBuffer(44 + f32.length * 2), v = new DataView(b), tulis = (o, s) => [...s].forEach((c, i) => v.setUint8(o + i, c.charCodeAt(0)));
+  tulis(0, "RIFF"); v.setUint32(4, 36 + f32.length * 2, true); tulis(8, "WAVE"); tulis(12, "fmt "); v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, 1, true);
+  v.setUint32(24, SR, true); v.setUint32(28, SR * 2, true); v.setUint16(32, 2, true); v.setUint16(34, 16, true); tulis(36, "data"); v.setUint32(40, f32.length * 2, true);
+  for (let i = 0; i < f32.length; i++) v.setInt16(44 + i * 2, Math.max(-1, Math.min(1, f32[i])) * 32767, true);
+  return new Blob([b], { type: "audio/wav" });
+}
+
+// ---------- model B: Tajweed v2 (CTC, bunyi per 20 ms) ----------
+let sesiB = null;
+async function unduhModel(url, label) {
+  let cache = null; try { cache = await caches.open("uji-model-v1"); } catch (e) {}
+  const ada = cache && await cache.match(url); if (ada) return new Uint8Array(await ada.arrayBuffer());
+  const r = await fetch(url); if (!r.ok) throw new Error(`Model gagal diunduh (${r.status})`);
+  const total = +r.headers.get("content-length") || 0, rd = r.body.getReader(), parts = []; let got = 0;
+  for (;;) { const { done, value } = await rd.read(); if (done) break; parts.push(value); got += value.length; status(`Mengunduh ${label}: ${(got / 1e6).toFixed(1)}${total ? ` dari ${(total / 1e6).toFixed(1)}` : ""} MB`); }
+  const u8 = new Uint8Array(got); let o = 0; for (const p of parts) { u8.set(p, o); o += p.length; }
+  try { await cache?.put(url, new Response(u8)); } catch (e) {}
+  return u8;
+}
+async function siapB() {
+  if (sesiB) return sesiB;
+  const ort = await import(ORT_URL + "ort.wasm.min.mjs");
+  ort.env.wasm.wasmPaths = ORT_URL; ort.env.wasm.numThreads = 1;
+  const u8 = await unduhModel(MODEL_B, "model kecil");
+  status("Menyiapkan model…");
+  const sess = await ort.InferenceSession.create(u8, { executionProviders: ["wasm"] });
+  sesiB = { ort, sess };
+  return sesiB;
+}
+async function dengarB(audio) {
+  const { ort, sess } = await siapB();
+  const inMel = sess.inputNames.find(n => /mel|feat|input/i.test(n)) || sess.inputNames[0];
+  const inRw = sess.inputNames.find(n => n !== inMel);
+  const outN = sess.outputNames.find(n => /logprob/i.test(n)) || sess.outputNames[0];
+  const CH = 20 * SR, ST = 18 * SR, PAD = 0.4 * SR, frames = [];
+  const nBag = Math.max(1, Math.ceil(Math.max(0, audio.length - 2 * SR) / ST));
+  let bag = 0;
+  for (let start = 0; ; start += ST) {
+    const end = Math.min(audio.length, start + CH); bag++;
+    status(`Mendengarkan bagian ${bag} dari ${nBag}…`);
+    await new Promise(r => setTimeout(r, 0));
+    const seg = audio.subarray(start, end), total = Math.ceil((seg.length + 2 * PAD) / 320) * 320;
+    const buf = new Float32Array(total); buf.set(seg, PAD);
+    const { data, frames: T } = logMel(buf);
+    const feeds = { [inMel]: new ort.Tensor("float32", data, [1, 80, T]) };
+    if (inRw) feeds[inRw] = new ort.Tensor("int64", BigInt64Array.from([0n]), [1]);
+    const out = (await sess.run(feeds))[outN], [, TO, V] = out.dims, lp = out.data, dt = total / SR / TO;
+    const t0 = start / SR, kiri = start === 0 ? -Infinity : t0 + 1, kanan = end >= audio.length ? Infinity : t0 + 19;
+    for (let j = 0; j < TO; j++) {
+      const t = t0 + j * dt - PAD / SR; if (t < kiri || t >= kanan) continue;
+      let k = 0, b = -Infinity; for (let v = 0; v < V; v++) { const x = lp[j * V + v]; if (x > b) { b = x; k = v; } }
+      frames.push({ k, p: Math.exp(b), t: Math.max(0, t) });
+    }
+    if (end >= audio.length) break;
+  }
+  const heard = dekodeCTC(frames, SIMBOL_B, 0);
+  const teks = []; let prev = -1; for (const f of frames) { if (f.k !== prev && f.k) teks.push(SIMBOL_B[f.k - 1]); prev = f.k; }
+  return { heard, mentah: teks.join("") };
+}
+
+// ---------- model A: Whisper khusus Al-Quran (pembanding) ----------
+let asrA = null;
+async function dengarA(audio) {
+  if (!asrA) {
+    status("Menyiapkan Whisper (unduhan sekitar 100 MB, sekali saja)…");
+    const tf = await import(TF_URL);
+    tf.env.allowLocalModels = false;
+    asrA = await tf.pipeline("automatic-speech-recognition", MODEL_A, {
+      dtype: { encoder_model: "quantized", decoder_model_merged: "quantized" }, device: "wasm",
+      progress_callback: p => { if (p.status === "progress" && p.total) status(`Mengunduh Whisper: ${p.file} ${Math.round(p.progress)}%`); }
+    });
+  }
+  status("Whisper sedang mendengarkan…");
+  let r; try { r = await asrA(audio, { chunk_length_s: 30, stride_length_s: 4, language: "arabic", task: "transcribe" }); }
+  catch (e) { r = await asrA(audio, { chunk_length_s: 30, stride_length_s: 4 }); }
+  const teks = Array.isArray(r) ? r.map(x => x.text).join(" ") : r.text;
+  return { heard: hurufTeks(teks), mentah: teks };
+}
+
+// ---------- jalankan ----------
+async function nilai(sumber) {
+  if (U.sibuk) return; U.sibuk = true; U.hasil = null; U.asli = new Set(); render();
+  const mulai = performance.now();
+  try {
+    let audio, s, label;
+    if (sumber.jenis === "rek") { const r = REC.find(x => x.id === sumber.id); s = +r.s; label = `Rekaman ${namaS(s)}, ${r.d} ${new Date(r.t).toLocaleTimeString("id-ID", { hour: "2-digit", minute: "2-digit" })}`; status("Membuka rekaman…"); audio = await keMono16k(await blobRekaman(r)); }
+    else if (sumber.jenis === "file") { s = sumber.s; label = `Berkas ${sumber.file.name}, ${namaS(s)}`; status("Membuka berkas…"); audio = await keMono16k(sumber.file); }
+    else { s = sumber.s; label = `Suara qari Husary ${namaS(s)}${sumber.lewati ? `, ayat ${sumber.lewati} sengaja dilewati` : ""}`; audio = await suaraQari(s, sumber.lewati); }
+    if (U.audioUrl) URL.revokeObjectURL(U.audioUrl);
+    U.audioUrl = URL.createObjectURL(wavDari(audio));
+    const tDengar = performance.now();
+    const d = U.model === "a" ? await dengarA(audio) : await dengarB(audio);
+    const tNilai = performance.now();
+    status("Menjajarkan dengan teks ayat…");
+    const h = nilaiSurat(AYAT[s], d.heard);
+    U.hasil = { ...h, s, label, model: U.model === "a" ? "Whisper Quran (Basira)" : "Tajweed v2 int8", durasi: audio.length / SR,
+      proses: (performance.now() - mulai) / 1000, dengar: (tNilai - tDengar) / 1000, mentah: d.mentah, nHuruf: d.heard.length };
+    status("");
+  } catch (e) { console.error(e); status(`Gagal: ${e.message || e}`); }
+  U.sibuk = false; render();
+}
+
+// ---------- metrik terhadap tanda orang tua ----------
+function metrik() {
+  const h = U.hasil; if (!h) return null;
+  const kunci = k => `${k.a}:${k.k}`;
+  const mesin = new Set(h.kata.filter(k => k.status !== "benar").map(kunci));
+  const asli = U.asli;
+  const tertangkap = [...asli].filter(k => mesin.has(k)).length;
+  const salahTanda = [...mesin].filter(k => !asli.has(k)).length;
+  const benarAsli = h.kata.length - asli.size;
+  return { asli: asli.size, tertangkap, salahTanda, benarAsli, nKata: h.kata.length };
+}
+function ringkas() {
+  const h = U.hasil, m = metrik();
+  return JSON.stringify({
+    versi: VERSI, perangkat: navigator.userAgent, model: h.model, surat: h.s, durasiDetik: Math.round(h.durasi), prosesDetik: Math.round(h.proses * 10) / 10,
+    dengarDetik: Math.round(h.dengar * 10) / 10, skor: h.skor, ayat: h.ayat.map(a => [a.a, a.skor, a.label, a.jeda]),
+    tandaMesin: h.kata.filter(k => k.status !== "benar" || k.tambah).map(k => [`${k.a}:${k.k + 1}`, k.status, k.skor, k.tambah || ""]),
+    tandaOrtu: [...U.asli].map(k => { const [a, i] = k.split(":"); return `${a}:${+i + 1}`; }), metrik: m
+  });
+}
+
+// ---------- tampilan ----------
+function status(t) { const el = $("#st"); if (el) el.textContent = t; }
+function opsiSurat(id, pilih = 78) { return `<select id="${id}">${SURAT.map(s => `<option value="${s}"${s === pilih ? " selected" : ""}>${esc(namaS(s))}</option>`).join("")}</select>`; }
+function render() {
+  const h = U.hasil, m = metrik();
+  const daftar = REC.length ? REC.slice(0, 40).map(r => `<option value="${esc(r.id)}">${esc(namaS(+r.s))} · ${esc(r.d)} ${new Date(r.t).toLocaleTimeString("id-ID", { hour: "2-digit", minute: "2-digit" })}</option>`).join("") : "";
+  $("#app").innerHTML = `
+  <div class="top"><a href="../" class="badge">← Kembali ke aplikasi</a><span class="badge">Uji coba</span></div>
+  <h1>Uji coba penilaian otomatis</h1>
+  <p class="mut"><small>Halaman ini hanya menilai dan menampilkan hasil. Data aplikasi dan nilai anak tidak diubah. Suara diproses di HP ini.</small></p>
+  <div class="card">
+    <h3>1. Pilih model</h3>
+    <label><input type="radio" name="mdl" value="b"${U.model === "b" ? " checked" : ""}> Model kecil Tajweed v2 (unduh sekitar 40 MB sekali)</label><br>
+    <label><input type="radio" name="mdl" value="a"${U.model === "a" ? " checked" : ""}> Whisper khusus Al-Quran, pembanding (unduh sekitar 100 MB sekali)</label>
+  </div>
+  <div class="card">
+    <h3>2. Pilih suara yang dinilai</h3>
+    ${daftar ? `<p><b>Rekaman anak</b><br><select id="rek">${daftar}</select> <button data-act="rek"${U.sibuk ? " disabled" : ""}>Nilai rekaman</button></p>` : `<p class="mut"><small>Belum ada rekaman di HP ini. Buka halaman ini di HP anak atau HP orang tua yang sudah tersambung.</small></p>`}
+    <p><b>Berkas suara</b><br><input type="file" id="berkas" accept="audio/*"> ${opsiSurat("sBerkas")} <button class="g" data-act="file"${U.sibuk ? " disabled" : ""}>Nilai berkas</button></p>
+    <p><b>Suara qari (untuk cek alat)</b><br>${opsiSurat("sQari", 112)} lewati ayat <input id="lewati" type="number" min="0" value="0" style="width:4.5em"> <button class="w" data-act="qari"${U.sibuk ? " disabled" : ""}>Nilai suara qari</button></p>
+    <p class="prog" id="st"></p>
+  </div>
+  ${h ? hasilHtml(h, m) : ""}`;
+}
+function hasilHtml(h, m) {
+  const hit = l => h.ayat.filter(a => a.label === l).length;
+  return `<div class="card">
+    <h2>${esc(h.label)}</h2>
+    <p><span class="big">${h.skor}</span> / 100 · <span class="lb-lancar">${hit("lancar")} lancar</span> · <span class="lb-tersendat">${hit("tersendat")} tersendat</span> · <span class="lb-lupa">${hit("lupa")} lupa</span></p>
+    <p class="mut"><small>${esc(h.model)} · suara ${det(h.durasi)} · selesai dinilai dalam ${h.proses.toFixed(1)} detik (mendengarkan ${h.dengar.toFixed(1)} detik)</small></p>
+    <audio id="aud" controls src="${U.audioUrl}" style="width:100%"></audio>
+    <p class="legend"><span>Kata biasa = benar</span><span style="background:#fff0c7">ragu</span><span style="background:#fbd9d4">salah</span><span style="background:#fbd9d4;text-decoration:line-through">terlewat</span><span>↻ mengulang</span><span>+ tambahan</span></p>
+  </div>
+  <div class="card">
+    <h3>Tandai kesalahan yang sebenarnya</h3>
+    <p class="mut"><small>Dengarkan rekamannya, lalu ketuk setiap kata yang memang salah atau terlewat menurut Anda (garis biru putus-putus). Ketuk lagi untuk membatalkan.</small></p>
+    ${m ? `<p><b>Tertangkap mesin:</b> ${m.tertangkap} dari ${m.asli} kesalahan yang Anda tandai<br><b>Salah tandai mesin:</b> ${m.salahTanda} dari ${m.benarAsli} kata yang menurut Anda benar</p>` : ""}
+    <button class="g" data-act="salin">Salin hasil untuk dikirim</button>
+    <textarea id="ringkas" readonly style="display:none"></textarea>
+  </div>
+  <div class="card">${h.ayat.map(a => ayatHtml(h, a)).join("")}</div>
+  <div class="card"><details><summary>Bunyi yang terdengar oleh mesin (${h.nHuruf} huruf)</summary><pre>${esc(h.mentah)}</pre></details></div>`;
+}
+function ayatHtml(h, a) {
+  const ks = h.kata.filter(k => k.a === a.a);
+  const kata = ks.map(k => `<span class="w ${k.status === "benar" ? "" : k.status}${U.asli.has(`${k.a}:${k.k}`) ? " asli" : ""}" data-act="tanda" data-k="${k.a}:${k.k}" title="${k.status} ${k.skor}">${esc(k.teks)}${k.tambah ? `<sup>${k.tambah === "ulang" ? "↻" : "+"}</sup>` : ""}</span>`).join(" ");
+  return `<div class="ay"><div class="ayh"><span><b>Ayat ${a.a}</b> · <span class="lb-${a.label}">${a.label}</span> · ${a.skor}${a.jeda > AMBANG.jeda ? ` · jeda ${a.jeda} dtk` : ""}</span>${a.t != null ? `<button class="sm w" data-act="putar" data-t="${a.t}">▶ ${det(a.t)}</button>` : ""}</div>
+    <div class="ar">${kata}</div></div>`;
+}
+
+document.addEventListener("change", e => { if (e.target.name === "mdl") U.model = e.target.value; });
+document.addEventListener("click", e => {
+  const b = e.target.closest("[data-act]"); if (!b) return;
+  const act = b.dataset.act;
+  if (act === "rek") nilai({ jenis: "rek", id: $("#rek").value });
+  else if (act === "file") { const f = $("#berkas").files[0]; if (!f) return status("Pilih berkas suara dulu."); nilai({ jenis: "file", file: f, s: +$("#sBerkas").value }); }
+  else if (act === "qari") nilai({ jenis: "qari", s: +$("#sQari").value, lewati: +$("#lewati").value || 0 });
+  else if (act === "tanda") { const k = b.dataset.k; U.asli.has(k) ? U.asli.delete(k) : U.asli.add(k); const y = scrollY; render(); scrollTo(0, y); }
+  else if (act === "putar") { const a = $("#aud"); a.currentTime = Math.max(0, +b.dataset.t - 0.3); a.play(); }
+  else if (act === "salin") {
+    const t = ringkas(), ta = $("#ringkas"); ta.value = t; ta.style.display = "block";
+    navigator.clipboard?.writeText(t).then(() => status("Hasil tersalin. Tempel di obrolan dengan Claude."), () => { ta.select(); status("Salin teks di kotak ini."); });
+  }
+});
+render();
+
+// Service worker aplikasi menyimpan halaman terakhir yang dibuka sebagai halaman utama untuk dipakai tanpa internet.
+// Supaya aplikasi anak tetap terbuka normal saat offline, salinan halaman utamanya dipulihkan.
+setTimeout(async () => {
+  try {
+    if (!("caches" in window)) return;
+    const url = new URL("../index.html", location).href, res = await fetch(url, { cache: "no-cache" });
+    if (!res.ok) return;
+    const body = await res.clone().text();
+    for (const k of await caches.keys()) if (k.startsWith("mq-")) { const c = await caches.open(k); if (await c.match(url)) await c.put(url, new Response(body, { headers: { "Content-Type": "text/html; charset=utf-8" } })); }
+  } catch (e) {}
+}, 3000);

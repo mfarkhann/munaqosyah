@@ -57,13 +57,15 @@ export function hurufTeks(teks) {
 }
 
 const IDGHAM = new Set([..."يرملون"]);
+let GANTI = 1, MIRIPB = 0.5; // biaya huruf tertukar (umum, dan yang bunyinya mirip)
+export function aturBiaya(o = {}) { if (o.ganti != null) GANTI = o.ganti; if (o.mirip != null) MIRIPB = o.mirip; }
 function biayaGanti(a, b) {
   if (a === b) return 0;
   if ((a === "ن" || a === "n") && IDGHAM.has(b)) return 0.2;
   if (a === "ة" && (b === "ت" || b === "ه")) return 0;
   if (a === "n" && (b === "ن" || b === "م")) return 0;
-  if (MIRIP_SET.has(a + b)) return 0.5;
-  return 1;
+  if (MIRIP_SET.has(a + b)) return MIRIPB;
+  return GANTI;
 }
 const biayaHapus = a => (RINGAN.has(a) ? 0.3 : a === "ن" ? 0.5 : 1);
 const hapusE = e => (e.opt ? 0.1 : biayaHapus(e.c));
@@ -158,7 +160,7 @@ export function nilaiSurat(ayatList, heard, opsi = {}) {
       const ex = huruf[o.e]; tutupRun(ex.w);
       const s = st[ex.w];
       if (o.h >= 0) {
-        const c = biayaGanti(ex.c, heard[o.h].c); s.biaya += c; if (c < 1) s.cocok++;
+        const c = biayaGanti(ex.c, heard[o.h].c); s.biaya += c; if (c < GANTI || c === 0) s.cocok++;
         const t = heard[o.h].t; if (t != null) { if (s.t == null) s.t = t; s.akhir = t; }
       } else { s.biaya += hapusE(ex); if (ex.opt) s.cocok++; }
       lastW = ex.w;
@@ -179,6 +181,16 @@ export function nilaiSurat(ayatList, heard, opsi = {}) {
     }
     return { a: k.a, k: k.k, teks: k.teks, skor: Math.round(skor * 100) / 100, status, t: s.t, akhir: s.akhir, tambah };
   });
+  // Mode yakin: hanya bagian yang terlewat atau terlupa (3 kata berturut-turut atau lebih) ditandai merah.
+  // Kata bermasalah yang berdiri sendiri hanya menjadi tanda kuning, karena pada suara anak sering keliru.
+  if (A.yakin) {
+    const buruk = hasilKata.map(k => k.skor < 0.5);
+    hasilKata.forEach((k, i) => {
+      if (k.status === "benar") return;
+      let l = i, r = i; while (l > 0 && buruk[l - 1]) l--; while (r < buruk.length - 1 && buruk[r + 1]) r++;
+      k.status = buruk[i] && r - l + 1 >= 3 ? (k.skor < A.salah ? "lewat" : "salah") : "ragu";
+    });
+  }
   // Rekaman sebagian: kata setelah kata terakhir yang terdengar dianggap belum dibaca, tidak dinilai.
   if (A.sebagian) {
     let akhir = -1; hasilKata.forEach((k, i) => { if (k.status === "benar" || k.status === "ragu") akhir = i; });
@@ -192,7 +204,7 @@ export function nilaiSurat(ayatList, heard, opsi = {}) {
     let jeda = 0;
     for (let x = 1; x < ks.length; x++) if (ks[x].t != null && ks[x - 1].akhir != null) jeda = Math.max(jeda, ks[x].t - ks[x - 1].akhir);
     const ulang = ks.slice(0, -1).some(k => k.tambah);
-    const skor = Math.round(100 * (benar + 0.5 * ragu) / Math.max(1, ks.length));
+    const skor = Math.round(100 * (benar + (A.yakin ? 1 : 0.5) * ragu) / Math.max(1, ks.length));
     // Kata ragu saja tidak membuat ayat dianggap lupa; lupa butuh kata yang salah atau terlewat.
     const skorTegas = Math.round(100 * (ks.length - salah - lewat) / Math.max(1, ks.length));
     const label = skorTegas < 60 || lewat >= 2 ? "lupa" : skor >= 95 && !lewat && jeda <= A.jeda && !ulang ? "lancar" : "tersendat";

@@ -2,9 +2,9 @@
 // hanya membaca rekaman, menilai di HP ini, dan menampilkan hasil.
 import { AYAT, NAMA } from "../data.js?v=20261228a";
 import { logMel } from "./mel.js?v=20261229a";
-import { nilaiSurat, dekodeCTC, hurufTeks, AMBANG } from "./nilai.js?v=20261229h";
+import { nilaiSurat, dekodeCTC, hurufTeks, AMBANG } from "./nilai.js?v=20261229i";
 
-const VERSI = "uji-20261229h";
+const VERSI = "uji-20261229i";
 const ORT_URL = "https://cdn.jsdelivr.net/npm/onnxruntime-web@1.31.1/dist/";
 const MODEL_B = "https://huggingface.co/HisnLabs/tajweed-v2/resolve/main/onnx/model-int8.onnx";
 const SIMBOL_B = ["ء","ب","ت","ث","ج","ح","خ","د","ذ","ر","ز","س","ش","ص","ض","ط","ظ","ع","غ","ف","ق","ك","ل","م","ن","ه","و","ي","ا","ۦ","ۥ","َ","ُ","ِ","۪","ـ","ٲ","ڇ","ں","۾","ۜ","ؙ"];
@@ -21,7 +21,7 @@ const det = x => x == null ? "–" : `${Math.floor(x / 60)}:${String(Math.floor(
 
 let S = {}; try { S = JSON.parse(localStorage.getItem("mq.v1")) || {}; } catch (e) { S = {}; }
 const REC = Object.entries(S.rec || {}).map(([id, r]) => ({ id, ...r })).sort((a, b) => b.t - a.t);
-const U = { pilih: { sBerkas: 78, sQari: 112, lewati: 0, rek: "", sRekam: 112, ujiRek: "" }, sebagian: false, rekam: null, ujiList: [], model: "b", hasil: null, asli: new Set(), audioUrl: null, info: null, sibuk: false };
+const U = { pilih: { sBerkas: 78, sQari: 112, lewati: 0, rek: "", sRekam: 112, ujiRek: "" }, sebagian: false, yakin: true, rekam: null, ujiList: [], model: "b", hasil: null, asli: new Set(), audioUrl: null, info: null, sibuk: false };
 
 // ---------- rekaman di HP ini ----------
 const idb = new Promise(res => { try { const r = indexedDB.open("mq-rekaman", 1); r.onupgradeneeded = () => r.result.createObjectStore("rec"); r.onsuccess = () => res(r.result); r.onerror = () => res(null); } catch (e) { res(null); } });
@@ -190,12 +190,18 @@ async function nilai(sumber) {
     const d = U.model === "a" ? await dengarA(audio) : await dengarB(audio);
     const tNilai = performance.now();
     status("Menjajarkan dengan teks ayat…");
-    const h = nilaiSurat(AYAT[s], d.heard, { sebagian: U.sebagian });
+    const h = nilaiSurat(AYAT[s], d.heard, { sebagian: U.sebagian, yakin: U.yakin });
     U.hasil = { ...h, s, label, model: U.model === "a" ? "Whisper Quran (Basira)" : "Tajweed v2 int8", durasi: audio.length / SR,
-      sebagian: U.sebagian, proses: (performance.now() - mulai) / 1000, dengar: (tNilai - tDengar) / 1000, mentah: d.mentah, nHuruf: d.heard.length };
+      sebagian: U.sebagian, yakin: U.yakin, heardRaw: d.heard, proses: (performance.now() - mulai) / 1000, dengar: (tNilai - tDengar) / 1000, mentah: d.mentah, nHuruf: d.heard.length };
     status("");
   } catch (e) { console.error(e); status(`Gagal: ${e.message || e}`); }
   U.sibuk = false; render();
+}
+
+function nilaiUlang() {
+  const h = U.hasil; if (!h || !h.heardRaw) return render();
+  const n = nilaiSurat(AYAT[h.s], h.heardRaw, { sebagian: h.sebagian, yakin: U.yakin });
+  U.hasil = { ...h, ...n, yakin: U.yakin }; const y = scrollY; render(); scrollTo(0, y);
 }
 
 // ---------- metrik terhadap tanda orang tua ----------
@@ -203,18 +209,20 @@ function metrik() {
   const h = U.hasil; if (!h) return null;
   const kunci = k => `${k.a}:${k.k}`;
   const mesin = new Set(h.kata.filter(k => k.status !== "benar" && k.status !== "belum").map(kunci));
+  const merah = new Set(h.kata.filter(k => k.status === "salah" || k.status === "lewat").map(kunci));
   const asli = U.asli;
-  const tertangkap = [...asli].filter(k => mesin.has(k)).length;
+  const tertangkap = [...asli].filter(k => mesin.has(k)).length, tertangkapMerah = [...asli].filter(k => merah.has(k)).length;
+  const salahMerah = [...merah].filter(k => !asli.has(k)).length;
   const salahTanda = [...mesin].filter(k => !asli.has(k)).length;
   const nDinilai = h.kata.filter(k => k.status !== "belum").length, benarAsli = nDinilai - asli.size;
-  return { asli: asli.size, tertangkap, salahTanda, benarAsli, nKata: nDinilai };
+  return { asli: asli.size, tertangkap, tertangkapMerah, salahTanda, salahMerah, benarAsli, nKata: nDinilai };
 }
 function ringkas() {
   const h = U.hasil, m = metrik();
   return JSON.stringify({
     versi: VERSI, perangkat: navigator.userAgent, model: h.model, surat: h.s, durasiDetik: Math.round(h.durasi), prosesDetik: Math.round(h.proses * 10) / 10,
     dengarDetik: Math.round(h.dengar * 10) / 10, skor: h.skor, ayat: h.ayat.map(a => [a.a, a.skor, a.label, a.jeda]),
-    sebagian: !!h.sebagian, tandaMesin: h.kata.filter(k => (k.status !== "benar" && k.status !== "belum") || k.tambah).map(k => [`${k.a}:${k.k + 1}`, k.status, k.skor, k.tambah || ""]),
+    sebagian: !!h.sebagian, yakin: !!h.yakin, tandaMesin: h.kata.filter(k => (k.status !== "benar" && k.status !== "belum") || k.tambah).map(k => [`${k.a}:${k.k + 1}`, k.status, k.skor, k.tambah || ""]),
     dengar: h.mentah.slice(0, 1500), tandaOrtu: [...U.asli].map(k => { const [a, i] = k.split(":"); return `${a}:${+i + 1}`; }), metrik: m
   });
 }
@@ -241,6 +249,7 @@ function render() {
     ${daftar ? `<p><b>Rekaman anak</b><br><select id="rek">${daftar}</select> <button data-act="rek"${U.sibuk ? " disabled" : ""}>Nilai rekaman</button></p>` : `<p class="mut"><small>Belum ada rekaman di HP ini. Buka halaman ini di HP anak atau HP orang tua yang sudah tersambung.</small></p>`}
     <p><b>Berkas suara</b><br><input type="file" id="berkas" accept="audio/*"> ${opsiSurat("sBerkas")} <button class="g" data-act="file"${U.sibuk ? " disabled" : ""}>Nilai berkas</button></p>
     <p><b>Suara qari (untuk cek alat)</b><br>${opsiSurat("sQari")} lewati ayat <input id="lewati" type="number" min="0" value="${+U.pilih.lewati || 0}" style="width:4.5em"> <button class="w" data-act="qari"${U.sibuk ? " disabled" : ""}>Nilai suara qari</button></p>
+    <p><label><input type="checkbox" id="yakin"${U.yakin ? " checked" : ""}> Hanya tandai merah bagian yang terlewat atau terlupa (3 kata berturut-turut atau lebih); kata lain yang meragukan diberi kuning</label></p>
     <p><label><input type="checkbox" id="sebagian"${U.sebagian ? " checked" : ""}> Rekaman hanya sebagian surat: ayat setelah bacaan berhenti tidak dinilai</label></p>
     <p class="prog" id="st">${esc(U.st || "")}</p>
   </div>
@@ -258,7 +267,7 @@ function hasilHtml(h, m) {
   <div class="card">
     <h3>Tandai kesalahan yang sebenarnya</h3>
     <p class="mut"><small>Dengarkan rekamannya, lalu ketuk setiap kata yang memang salah atau terlewat menurut Anda (garis biru putus-putus). Ketuk lagi untuk membatalkan.</small></p>
-    ${m ? `<p><b>Tertangkap mesin:</b> ${m.tertangkap} dari ${m.asli} kesalahan yang Anda tandai<br><b>Salah tandai mesin:</b> ${m.salahTanda} dari ${m.benarAsli} kata yang menurut Anda benar</p>` : ""}
+    ${m ? `<p><b>Tertangkap merah:</b> ${m.tertangkapMerah} dari ${m.asli} kesalahan yang Anda tandai (dengan kuning: ${m.tertangkap})<br><b>Salah tandai merah:</b> ${m.salahMerah} dari ${m.benarAsli} kata yang menurut Anda benar (dengan kuning: ${m.salahTanda})</p>` : ""}
     <button class="g" data-act="salin">Salin hasil untuk dikirim</button>
     <textarea id="ringkas" readonly style="display:none"></textarea>
   </div>
@@ -273,7 +282,7 @@ function ayatHtml(h, a) {
     <div class="ar">${kata}</div></div>`;
 }
 
-document.addEventListener("change", e => { if (e.target.name === "mdl") U.model = e.target.value; else if (e.target.id === "sebagian") U.sebagian = e.target.checked; else if (e.target.id in U.pilih) U.pilih[e.target.id] = e.target.value; });
+document.addEventListener("change", e => { if (e.target.name === "mdl") U.model = e.target.value; else if (e.target.id === "sebagian") U.sebagian = e.target.checked; else if (e.target.id === "yakin") { U.yakin = e.target.checked; nilaiUlang(); } else if (e.target.id in U.pilih) U.pilih[e.target.id] = e.target.value; });
 document.addEventListener("click", e => {
   const b = e.target.closest("[data-act]"); if (!b) return;
   const act = b.dataset.act;

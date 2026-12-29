@@ -2,9 +2,9 @@
 // hanya membaca rekaman, menilai di HP ini, dan menampilkan hasil.
 import { AYAT, NAMA } from "../data.js?v=20261228a";
 import { logMel } from "./mel.js?v=20261229a";
-import { nilaiSurat, dekodeCTC, hurufTeks, AMBANG } from "./nilai.js?v=20261229g";
+import { nilaiSurat, dekodeCTC, hurufTeks, AMBANG } from "./nilai.js?v=20261229h";
 
-const VERSI = "uji-20261229g";
+const VERSI = "uji-20261229h";
 const ORT_URL = "https://cdn.jsdelivr.net/npm/onnxruntime-web@1.31.1/dist/";
 const MODEL_B = "https://huggingface.co/HisnLabs/tajweed-v2/resolve/main/onnx/model-int8.onnx";
 const SIMBOL_B = ["ء","ب","ت","ث","ج","ح","خ","د","ذ","ر","ز","س","ش","ص","ض","ط","ظ","ع","غ","ف","ق","ك","ل","م","ن","ه","و","ي","ا","ۦ","ۥ","َ","ُ","ِ","۪","ـ","ٲ","ڇ","ں","۾","ۜ","ؙ"];
@@ -215,7 +215,7 @@ function ringkas() {
     versi: VERSI, perangkat: navigator.userAgent, model: h.model, surat: h.s, durasiDetik: Math.round(h.durasi), prosesDetik: Math.round(h.proses * 10) / 10,
     dengarDetik: Math.round(h.dengar * 10) / 10, skor: h.skor, ayat: h.ayat.map(a => [a.a, a.skor, a.label, a.jeda]),
     sebagian: !!h.sebagian, tandaMesin: h.kata.filter(k => (k.status !== "benar" && k.status !== "belum") || k.tambah).map(k => [`${k.a}:${k.k + 1}`, k.status, k.skor, k.tambah || ""]),
-    tandaOrtu: [...U.asli].map(k => { const [a, i] = k.split(":"); return `${a}:${+i + 1}`; }), metrik: m
+    dengar: h.mentah.slice(0, 1500), tandaOrtu: [...U.asli].map(k => { const [a, i] = k.split(":"); return `${a}:${+i + 1}`; }), metrik: m
   });
 }
 

@@ -78,6 +78,9 @@ export function susunSurat(ayatList) {
       if (!hs.length) return; // tanda waqaf
       const w = kata.length; kata.push({ a: ai + 1, k: ki, teks: k, n: hs.length });
       // Huruf awal yang sama dengan huruf akhir kata sebelumnya terdengar menyatu (misalnya ilal-ibil).
+      // Nun mati atau tanwin di akhir kata sebelumnya lebur ke huruf idgham di awal kata ini (yakul-lahu).
+      const ujungP = huruf[huruf.length - 1];
+      if (ujungP && (ujungP.c === "ن" || ujungP.c === "n") && IDGHAM.has(hs[0])) ujungP.opt = true;
       hs.forEach((c, x) => huruf.push({ c, w, awal: x === 0, opt: x === 0 && huruf.length > 0 && huruf[huruf.length - 1].c === c }));
     });
   });

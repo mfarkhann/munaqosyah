@@ -66,6 +66,7 @@ function biayaGanti(a, b) {
   return 1;
 }
 const biayaHapus = a => (RINGAN.has(a) ? 0.3 : a === "ن" ? 0.5 : 1);
+const hapusE = e => (e.opt ? 0.1 : biayaHapus(e.c));
 const biayaSisip = b => (b === "و" || b === "ي" || b === "ء" ? 0.3 : 1);
 
 // Susun daftar huruf seharusnya untuk satu surat: [{c, w}] dengan w = indeks kata global.
@@ -76,7 +77,8 @@ export function susunSurat(ayatList) {
       const hs = hurufKata(k);
       if (!hs.length) return; // tanda waqaf
       const w = kata.length; kata.push({ a: ai + 1, k: ki, teks: k, n: hs.length });
-      for (const c of hs) huruf.push({ c, w });
+      // Huruf awal yang sama dengan huruf akhir kata sebelumnya terdengar menyatu (misalnya ilal-ibil).
+      hs.forEach((c, x) => huruf.push({ c, w, opt: x === 0 && huruf.length > 0 && huruf[huruf.length - 1].c === c }));
     });
   });
   return { kata, huruf };
@@ -92,7 +94,7 @@ export function jajarkan(exp, heard) {
   pM[0] = 0; pY[0] = INF;
   for (let j = 1; j <= n; j++) tb[2][j] = 2;
   for (let i = 1; i <= m; i++) {
-    const a = exp[i - 1].c, ha = biayaHapus(a), cM = new Float32Array(W), cX = new Float32Array(W), cY = new Float32Array(W), r = i * W, ujung = i === m;
+    const a = exp[i - 1].c, ha = hapusE(exp[i - 1]), cM = new Float32Array(W), cX = new Float32Array(W), cY = new Float32Array(W), r = i * W, ujung = i === m;
     cM[0] = INF; cY[0] = INF;
     { const o = pM[0] + BUKA + ha, e = pX[0] + ha; if (o <= e) { cX[0] = o; tb[1][r] = 0; } else { cX[0] = e; tb[1][r] = 1; } }
     for (let j = 1; j <= n; j++) {
@@ -155,7 +157,7 @@ export function nilaiSurat(ayatList, heard, opsi = {}) {
       if (o.h >= 0) {
         const c = biayaGanti(ex.c, heard[o.h].c); s.biaya += c; if (c < 1) s.cocok++;
         const t = heard[o.h].t; if (t != null) { if (s.t == null) s.t = t; s.akhir = t; }
-      } else s.biaya += biayaHapus(ex.c);
+      } else { s.biaya += hapusE(ex); if (ex.opt) s.cocok++; }
       lastW = ex.w;
     } else if (o.ei < huruf.length) run.push(heard[o.h]); // sisipan di akhir rekaman diabaikan
   }
